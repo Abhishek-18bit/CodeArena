@@ -1,0 +1,828 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleName {
+  STUDENT
+  TEACHER
+  DEVELOPER
+  RECRUITER
+  INSTITUTION_ADMIN
+  PLATFORM_ADMIN
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum ExecutionMode {
+  RUN
+  SUBMIT
+}
+
+enum SubmissionLanguage {
+  CPP
+  JAVA
+  PYTHON
+  JAVASCRIPT
+  GO
+  RUST
+  TYPESCRIPT
+  SQL
+}
+
+enum Verdict {
+  PENDING
+  ACCEPTED
+  WRONG_ANSWER
+  TIME_LIMIT_EXCEEDED
+  MEMORY_LIMIT_EXCEEDED
+  COMPILATION_ERROR
+  RUNTIME_ERROR
+  INTERNAL_ERROR
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  EXPIRED
+}
+
+model User {
+  id              String    @id @default(uuid()) @db.Uuid
+  email           String    @unique
+  passwordHash    String    @map("password_hash")
+  name            String
+  bio             String?
+  avatarUrl       String?   @map("avatar_url")
+  rating          Int       @default(1200)
+  maxRating       Int       @default(1200) @map("max_rating")
+  xp              Int       @default(0)
+  streakFreezes   Int       @default(2) @map("streak_freezes")
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  userRoles           UserRole[]
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  problemBookmarks    ProblemBookmark[]
+  submissions         Submission[]
+  notifications       Notification[]
+  notificationPrefs   NotificationPreference?
+  userActivities      UserActivity[]
+  activityEvents      UserActivityEvent[]
+  contestParticipants ContestParticipant[]
+  contestSubmissions  ContestSubmissionEntry[]
+  organizationMembers OrganizationMember[]
+  assessmentAttempts  AssessmentAttempt[]
+  userAchievements    UserAchievement[]
+  discussions         ProblemDiscussion[]
+  discussionUpvotes   DiscussionUpvote[]
+  duelsCreated        Duel[]               @relation("DuelCreator")
+  duelsJoined         Duel[]               @relation("DuelOpponent")
+  classroomsTaught    Classroom[]          @relation("ClassroomTeacher")
+  classroomMembers    ClassroomMember[]
+  submissionReviews   SubmissionReview[]
+  auditLogs           AuditLog[]
+  interviewsHosted    InterviewRoom[]      @relation("InterviewHost")
+
+  @@map("users")
+}
+
+model Role {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      RoleName @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  userRoles UserRole[]
+
+  @@map("roles")
+}
+
+model UserRole {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  roleId    String   @map("role_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@index([userId])
+  @@map("user_roles")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  usedAt    DateTime? @map("used_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model Problem {
+  id                String     @id @default(uuid()) @db.Uuid
+  slug              String     @unique
+  title             String
+  description       String
+  constraints       String     @default("")
+  difficulty        Difficulty
+  timeLimitMs       Int        @default(2000) @map("time_limit_ms")
+  memoryLimitKb     Int        @default(262144) @map("memory_limit_kb")
+  isPublished       Boolean    @default(false) @map("is_published")
+  organizationId    String?    @map("organization_id") @db.Uuid
+  referenceSolution String?    @map("reference_solution")
+  editorial         String?
+  sqlSetupSql       String?    @map("sql_setup_sql")
+  starterTemplates  Json?      @map("starter_templates")
+  currentVersionId  String?    @map("current_version_id") @db.Uuid
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+
+  versions    ProblemVersion[]
+  problemTags ProblemTag[]
+  testCases   TestCase[]
+  bookmarks          ProblemBookmark[]
+  submissions        Submission[]
+  contestProblems    ContestProblem[]
+  assessmentProblems AssessmentProblem[]
+  discussions        ProblemDiscussion[]
+  duels              Duel[]
+  assignments        ClassroomAssignment[]
+  trackProblems      StudyTrackProblem[]
+
+  @@index([difficulty])
+  @@index([isPublished])
+  @@map("problems")
+}
+
+model ProblemVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  problemId     String   @map("problem_id") @db.Uuid
+  versionNumber Int      @map("version_number")
+  title         String
+  description   String
+  constraints   String
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([problemId, versionNumber])
+  @@index([problemId])
+  @@map("problem_versions")
+}
+
+model Tag {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique
+  slug      String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  problemTags ProblemTag[]
+
+  @@map("tags")
+}
+
+model ProblemTag {
+  problemId String @map("problem_id") @db.Uuid
+  tagId     String @map("tag_id") @db.Uuid
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  tag     Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([problemId, tagId])
+  @@index([tagId])
+  @@map("problem_tags")
+}
+
+model TestCase {
+  id             String   @id @default(uuid()) @db.Uuid
+  problemId      String   @map("problem_id") @db.Uuid
+  input          String
+  expectedOutput String   @map("expected_output")
+  isHidden       Boolean  @default(true) @map("is_hidden")
+  orderIndex     Int      @default(0) @map("order_index")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  submissionResults SubmissionResult[]
+
+  @@index([problemId, isHidden])
+  @@map("test_cases")
+}
+
+model ProblemBookmark {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  problemId String   @map("problem_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, problemId])
+  @@index([userId])
+  @@map("problem_bookmarks")
+}
+
+model Submission {
+  id               String             @id @default(uuid()) @db.Uuid
+  userId           String             @map("user_id") @db.Uuid
+  problemId        String             @map("problem_id") @db.Uuid
+  problemVersionId String?            @map("problem_version_id") @db.Uuid
+  contestId        String?            @map("contest_id") @db.Uuid
+  mode             ExecutionMode
+  language         SubmissionLanguage
+  sourceCode       String             @map("source_code")
+  stdin            String?
+  verdict          Verdict            @default(PENDING)
+  executionTimeMs  Int?               @map("execution_time_ms")
+  memoryKb         Int?               @map("memory_kb")
+  compileOutput    String?            @map("compile_output")
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+
+  user    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem            @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  contest Contest?           @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  results SubmissionResult[]
+  reviews SubmissionReview[]
+
+  @@index([userId, createdAt])
+  @@index([problemId])
+  @@map("submissions")
+}
+
+model SubmissionResult {
+  id              String   @id @default(uuid()) @db.Uuid
+  submissionId    String   @map("submission_id") @db.Uuid
+  testCaseId      String?  @map("test_case_id") @db.Uuid
+  verdict         Verdict
+  executionTimeMs Int?     @map("execution_time_ms")
+  memoryKb        Int?     @map("memory_kb")
+  stdout          String?
+  stderr          String?
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  testCase   TestCase?  @relation(fields: [testCaseId], references: [id], onDelete: SetNull)
+
+  @@index([submissionId])
+  @@map("submission_results")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  metadata   Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      String
+  title     String
+  body      String
+  metadata  Json?
+  readAt    DateTime? @map("read_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  emailEnabled Boolean  @default(true) @map("email_enabled")
+  pushEnabled  Boolean  @default(true) @map("push_enabled")
+  inAppEnabled Boolean  @default(true) @map("in_app_enabled")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
+}
+
+model UserActivity {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  activityDate     DateTime @map("activity_date") @db.Date
+  submissionsCount Int      @default(0) @map("submissions_count")
+  acceptedCount    Int      @default(0) @map("accepted_count")
+  isFreeze         Boolean  @default(false) @map("is_freeze")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, activityDate])
+  @@index([userId, activityDate])
+  @@map("user_activities")
+}
+
+model UserActivityEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  eventType String   @map("event_type")
+  entityId  String?  @map("entity_id")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("user_activity_events")
+}
+
+model Contest {
+  id                     String   @id @default(uuid()) @db.Uuid
+  title                  String
+  slug                   String   @unique
+  description            String   @default("")
+  startsAt               DateTime @map("starts_at") @db.Timestamptz
+  endsAt                 DateTime @map("ends_at") @db.Timestamptz
+  penaltyPerWrongMinutes Int      @default(10) @map("penalty_per_wrong_minutes")
+  ratingsFinalized       Boolean  @default(false) @map("ratings_finalized")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  problems          ContestProblem[]
+  participants      ContestParticipant[]
+  submissions       Submission[]
+  submissionEntries ContestSubmissionEntry[]
+
+  @@index([startsAt, endsAt])
+  @@map("contests")
+}
+
+model ContestProblem {
+  id         String @id @default(uuid()) @db.Uuid
+  contestId  String @map("contest_id") @db.Uuid
+  problemId  String @map("problem_id") @db.Uuid
+  orderIndex Int    @default(0) @map("order_index")
+  points     Int    @default(100)
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, problemId])
+  @@index([contestId])
+  @@map("contest_problems")
+}
+
+model ContestParticipant {
+  id             String   @id @default(uuid()) @db.Uuid
+  contestId      String   @map("contest_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  score          Int      @default(0)
+  solvedCount    Int      @default(0) @map("solved_count")
+  penaltyMinutes Int      @default(0) @map("penalty_minutes")
+  ratingBefore   Int?     @map("rating_before")
+  ratingAfter    Int?     @map("rating_after")
+  ratingDelta    Int?     @map("rating_delta")
+  registeredAt   DateTime @default(now()) @map("registered_at") @db.Timestamptz
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, userId])
+  @@index([contestId, score, penaltyMinutes])
+  @@map("contest_participants")
+}
+
+model ContestSubmissionEntry {
+  id             String   @id @default(uuid()) @db.Uuid
+  contestId      String   @map("contest_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  problemId      String   @map("problem_id") @db.Uuid
+  submissionId   String   @unique @map("submission_id") @db.Uuid
+  isAccepted     Boolean  @map("is_accepted")
+  pointsAwarded  Int      @default(0) @map("points_awarded")
+  penaltyMinutes Int      @default(0) @map("penalty_minutes")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([contestId, userId, problemId])
+  @@map("contest_submission_entries")
+}
+
+model Organization {
+  id               String   @id @default(uuid()) @db.Uuid
+  name             String
+  slug             String   @unique
+  logoUrl          String?  @map("logo_url")
+  primaryColor     String?  @map("primary_color")
+  ssoDomain        String?  @unique @map("sso_domain")
+  ssoProvider      String?  @map("sso_provider")
+  monthlyExecLimit Int      @default(5000) @map("monthly_exec_limit")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  members     OrganizationMember[]
+  assessments Assessment[]
+  apiKeys     OrganizationApiKey[]
+  webhooks    OrganizationWebhook[]
+
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  role           RoleName @default(RECRUITER)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("organization_members")
+}
+
+model Assessment {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  title           String
+  description     String   @default("")
+  durationMinutes Int      @map("duration_minutes")
+  maxCandidates   Int      @default(100) @map("max_candidates")
+  startsAt        DateTime @map("starts_at") @db.Timestamptz
+  endsAt          DateTime @map("ends_at") @db.Timestamptz
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  problems     AssessmentProblem[]
+  mcqs         AssessmentMcq[]
+  invites      AssessmentInvite[]
+  attempts     AssessmentAttempt[]
+
+  @@index([organizationId])
+  @@map("assessments")
+}
+
+model AssessmentProblem {
+  id           String @id @default(uuid()) @db.Uuid
+  assessmentId String @map("assessment_id") @db.Uuid
+  problemId    String @map("problem_id") @db.Uuid
+  orderIndex   Int    @default(0) @map("order_index")
+  points       Int    @default(100)
+
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  problem    Problem    @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([assessmentId, problemId])
+  @@map("assessment_problems")
+}
+
+model AssessmentInvite {
+  id           String       @id @default(uuid()) @db.Uuid
+  assessmentId String       @map("assessment_id") @db.Uuid
+  email        String
+  tokenHash    String       @unique @map("token_hash")
+  status       InviteStatus @default(PENDING)
+  expiresAt    DateTime     @map("expires_at") @db.Timestamptz
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  assessment Assessment         @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  attempt    AssessmentAttempt?
+
+  @@unique([assessmentId, email])
+  @@index([assessmentId])
+  @@map("assessment_invites")
+}
+
+model AssessmentAttempt {
+  id           String        @id @default(uuid()) @db.Uuid
+  assessmentId String        @map("assessment_id") @db.Uuid
+  userId       String        @map("user_id") @db.Uuid
+  inviteId     String?       @unique @map("invite_id") @db.Uuid
+  startedAt    DateTime      @map("started_at") @db.Timestamptz
+  deadlineAt   DateTime      @map("deadline_at") @db.Timestamptz
+  submittedAt  DateTime?     @map("submitted_at") @db.Timestamptz
+  status       AttemptStatus @default(IN_PROGRESS)
+  totalScore   Int           @default(0) @map("total_score")
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  assessment Assessment        @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invite     AssessmentInvite? @relation(fields: [inviteId], references: [id], onDelete: SetNull)
+  events     AssessmentEvent[]
+  snapshots  CodeSnapshot[]
+
+  @@unique([assessmentId, userId])
+  @@index([assessmentId])
+  @@map("assessment_attempts")
+}
+
+model AssessmentEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  attemptId String   @map("attempt_id") @db.Uuid
+  eventType String   @map("event_type")
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  attempt AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId])
+  @@map("assessment_events")
+}
+
+model Achievement {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  title       String
+  description String
+  icon        String   @default("🏆")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  userAchievements UserAchievement[]
+
+  @@map("achievements")
+}
+
+model UserAchievement {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  achievementId String   @map("achievement_id") @db.Uuid
+  unlockedAt    DateTime @default(now()) @map("unlocked_at") @db.Timestamptz
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+  @@index([userId])
+  @@map("user_achievements")
+}
+
+model ProblemDiscussion {
+  id        String   @id @default(uuid()) @db.Uuid
+  problemId String   @map("problem_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  title     String
+  content   String
+  language  String?
+  upvotes   Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  problem     Problem            @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  upvoteVotes DiscussionUpvote[]
+
+  @@index([problemId, createdAt])
+  @@map("problem_discussions")
+}
+
+model DiscussionUpvote {
+  discussionId String @map("discussion_id") @db.Uuid
+  userId       String @map("user_id") @db.Uuid
+
+  discussion ProblemDiscussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([discussionId, userId])
+  @@map("discussion_upvotes")
+}
+
+enum DuelStatus {
+  WAITING
+  LIVE
+  COMPLETED
+}
+
+model Duel {
+  id         String     @id @default(uuid()) @db.Uuid
+  problemId  String     @map("problem_id") @db.Uuid
+  creatorId  String     @map("creator_id") @db.Uuid
+  opponentId String?    @map("opponent_id") @db.Uuid
+  winnerId   String?    @map("winner_id") @db.Uuid
+  status     DuelStatus @default(WAITING)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  startedAt  DateTime?  @map("started_at") @db.Timestamptz
+  endedAt    DateTime?  @map("ended_at") @db.Timestamptz
+
+  problem  Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  creator  User    @relation("DuelCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  opponent User?   @relation("DuelOpponent", fields: [opponentId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("duels")
+}
+
+model Classroom {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  description String   @default("")
+  joinCode    String   @unique @map("join_code")
+  teacherId   String   @map("teacher_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  teacher     User                  @relation("ClassroomTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
+  members     ClassroomMember[]
+  assignments ClassroomAssignment[]
+
+  @@index([teacherId])
+  @@map("classrooms")
+}
+
+model ClassroomMember {
+  id          String   @id @default(uuid()) @db.Uuid
+  classroomId String   @map("classroom_id") @db.Uuid
+  studentId   String   @map("student_id") @db.Uuid
+  joinedAt    DateTime @default(now()) @map("joined_at") @db.Timestamptz
+
+  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  student   User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([classroomId, studentId])
+  @@index([studentId])
+  @@map("classroom_members")
+}
+
+model ClassroomAssignment {
+  id          String    @id @default(uuid()) @db.Uuid
+  classroomId String    @map("classroom_id") @db.Uuid
+  problemId   String    @map("problem_id") @db.Uuid
+  title       String
+  points      Int       @default(100)
+  dueAt       DateTime? @map("due_at") @db.Timestamptz
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  problem   Problem   @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([classroomId])
+  @@map("classroom_assignments")
+}
+
+model StudyTrack {
+  id          String   @id @default(uuid()) @db.Uuid
+  slug        String   @unique
+  title       String
+  description String   @default("")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  problems StudyTrackProblem[]
+
+  @@map("study_tracks")
+}
+
+model StudyTrackProblem {
+  trackId    String @map("track_id") @db.Uuid
+  problemId  String @map("problem_id") @db.Uuid
+  orderIndex Int    @default(0) @map("order_index")
+
+  track   StudyTrack @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  problem Problem    @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@id([trackId, problemId])
+  @@map("study_track_problems")
+}
+
+model SubmissionReview {
+  id           String   @id @default(uuid()) @db.Uuid
+  submissionId String   @map("submission_id") @db.Uuid
+  teacherId    String   @map("teacher_id") @db.Uuid
+  comment      String
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  teacher    User       @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId])
+  @@map("submission_reviews")
+}
+
+model OrganizationApiKey {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  keyHash        String    @unique @map("key_hash")
+  lastUsedAt     DateTime? @map("last_used_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("organization_api_keys")
+}
+
+model OrganizationWebhook {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  url            String
+  secretHash     String   @map("secret_hash")
+  events         String[]
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("organization_webhooks")
+}
+
+model AssessmentMcq {
+  id           String   @id @default(uuid()) @db.Uuid
+  assessmentId String   @map("assessment_id") @db.Uuid
+  question     String
+  options      Json
+  correctIndex Int      @map("correct_index")
+  points       Int      @default(10)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  @@index([assessmentId])
+  @@map("assessment_mcqs")
+}
+
+model CodeSnapshot {
+  id         String   @id @default(uuid()) @db.Uuid
+  attemptId  String   @map("attempt_id") @db.Uuid
+  problemId  String   @map("problem_id") @db.Uuid
+  language   String
+  sourceCode String   @map("source_code")
+  capturedAt DateTime @default(now()) @map("captured_at") @db.Timestamptz
+
+  attempt AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId, capturedAt])
+  @@map("code_snapshots")
+}
+
+model InterviewRoom {
+  id         String    @id @default(uuid()) @db.Uuid
+  code       String    @unique
+  title      String
+  hostId     String    @map("host_id") @db.Uuid
+  problemId  String?   @map("problem_id") @db.Uuid
+  language   String    @default("cpp")
+  sourceCode String    @default("") @map("source_code")
+  notes      String    @default("")
+  status     String    @default("ACTIVE")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  endedAt    DateTime? @map("ended_at") @db.Timestamptz
+
+  host User @relation("InterviewHost", fields: [hostId], references: [id], onDelete: Cascade)
+
+  @@index([hostId])
+  @@index([code])
+  @@map("interview_rooms")
+}
