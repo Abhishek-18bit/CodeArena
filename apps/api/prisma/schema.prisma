@@ -67,10 +67,13 @@ model User {
   email           String    @unique
   canonicalEmail  String    @unique @map("canonical_email")
   passwordHash    String    @map("password_hash")
-  name            String
-  bio             String?
-  avatarUrl       String?   @map("avatar_url")
-  rating          Int       @default(1200)
+  name              String
+  bio               String?
+  avatarUrl         String?   @map("avatar_url")
+  githubUrl         String?   @map("github_url")
+  linkedinUrl       String?   @map("linkedin_url")
+  preferredLanguage String?   @map("preferred_language")
+  rating            Int       @default(1200)
   maxRating       Int       @default(1200) @map("max_rating")
   xp              Int       @default(0)
   streakFreezes   Int       @default(2) @map("streak_freezes")

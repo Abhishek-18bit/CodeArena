@@ -115,6 +115,9 @@ export interface UserProfile {
   name: string;
   bio: string | null;
   avatarUrl: string | null;
+  githubUrl?: string | null;
+  linkedinUrl?: string | null;
+  preferredLanguage?: Language | null;
   rating?: number;
   maxRating?: number;
   emailVerified?: boolean;
@@ -628,6 +631,9 @@ export interface PublicPortfolioData {
   name: string;
   bio: string | null;
   avatarUrl: string | null;
+  githubUrl?: string | null;
+  linkedinUrl?: string | null;
+  preferredLanguage?: Language | null;
   roles: RoleName[];
   createdAt: string;
   rating: number;

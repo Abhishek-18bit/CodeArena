@@ -184,7 +184,14 @@ export function createApiClient(config: ApiClientConfig) {
     },
     users: {
       getMe: () => request<UserProfile>('/api/v1/users/me'),
-      updateMe: (input: { name?: string; bio?: string | null; avatarUrl?: string | null }) =>
+      updateMe: (input: {
+        name?: string;
+        bio?: string | null;
+        avatarUrl?: string | null;
+        githubUrl?: string | null;
+        linkedinUrl?: string | null;
+        preferredLanguage?: Language | null;
+      }) =>
         request<UserProfile>('/api/v1/users/me', {
           method: 'PATCH',
           body: JSON.stringify(input),

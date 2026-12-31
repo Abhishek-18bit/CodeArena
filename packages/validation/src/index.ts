@@ -433,11 +433,34 @@ export const resetPasswordSchema = z.object({
   newPassword: z.string().min(8).max(128),
 });
 
+const optionalHttpUrlSchema = z
+  .union([
+    z.literal(''),
+    z
+      .string()
+      .trim()
+      .max(500)
+      .url('Please enter a valid URL (https://...)')
+      .refine((url) => /^https?:\/\//i.test(url), {
+        message: 'URL must start with https:// or http://',
+      }),
+  ])
+  .nullable()
+  .optional()
+  .transform((val) => {
+    if (val === undefined) return undefined;
+    if (val === null || val.trim() === '') return null;
+    return val.trim();
+  });
+
 export const updateProfileSchema = z
   .object({
     name: z.string().trim().min(2).max(100).optional(),
     bio: z.string().trim().max(500).nullable().optional(),
-    avatarUrl: z.string().url().max(500).nullable().optional(),
+    avatarUrl: optionalHttpUrlSchema,
+    githubUrl: optionalHttpUrlSchema,
+    linkedinUrl: optionalHttpUrlSchema,
+    preferredLanguage: languageSchema.nullable().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one field must be provided',
@@ -508,6 +531,7 @@ export type LogoutInput = z.infer<typeof logoutSchema>;
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+export type UpdateProfileFormValues = z.input<typeof updateProfileSchema>;
 export type ProblemListQuery = z.infer<typeof problemListQuerySchema>;
 export type CreateProblemInput = z.infer<typeof createProblemSchema>;
 export type UpdateProblemInput = z.infer<typeof updateProblemSchema>;

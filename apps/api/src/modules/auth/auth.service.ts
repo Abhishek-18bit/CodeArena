@@ -62,6 +62,9 @@ function sanitizeUser(user: {
   name: string;
   bio: string | null;
   avatarUrl: string | null;
+  githubUrl?: string | null;
+  linkedinUrl?: string | null;
+  preferredLanguage?: string | null;
   emailVerified?: boolean;
   emailVerifiedAt: Date | null;
   createdAt: Date;
@@ -73,6 +76,9 @@ function sanitizeUser(user: {
     name: user.name,
     bio: user.bio,
     avatarUrl: user.avatarUrl,
+    githubUrl: user.githubUrl ?? null,
+    linkedinUrl: user.linkedinUrl ?? null,
+    preferredLanguage: user.preferredLanguage ?? null,
     emailVerified: user.emailVerified ?? Boolean(user.emailVerifiedAt),
     emailVerifiedAt: user.emailVerifiedAt,
     createdAt: user.createdAt,

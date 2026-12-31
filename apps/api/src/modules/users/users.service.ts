@@ -19,6 +19,9 @@ function formatUserProfile(user: {
   name: string;
   bio: string | null;
   avatarUrl: string | null;
+  githubUrl?: string | null;
+  linkedinUrl?: string | null;
+  preferredLanguage?: string | null;
   rating?: number;
   maxRating?: number;
   emailVerified?: boolean;
@@ -32,6 +35,9 @@ function formatUserProfile(user: {
     name: user.name,
     bio: user.bio,
     avatarUrl: user.avatarUrl,
+    githubUrl: user.githubUrl ?? null,
+    linkedinUrl: user.linkedinUrl ?? null,
+    preferredLanguage: user.preferredLanguage ?? null,
     rating: user.rating ?? 1200,
     maxRating: user.maxRating ?? 1200,
     emailVerified: user.emailVerified ?? Boolean(user.emailVerifiedAt),
@@ -111,6 +117,9 @@ export const usersService = {
       name: user.name,
       bio: user.bio,
       avatarUrl: user.avatarUrl,
+      githubUrl: user.githubUrl ?? null,
+      linkedinUrl: user.linkedinUrl ?? null,
+      preferredLanguage: user.preferredLanguage ?? null,
       roles: user.userRoles.map((ur) => ur.role.name as RoleName),
       createdAt: user.createdAt.toISOString(),
       rating,
