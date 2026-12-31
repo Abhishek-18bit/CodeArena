@@ -1,19 +1,30 @@
 import { randomBytes } from 'node:crypto';
-import type {
-  ClassroomAssignmentItem,
-  ClassroomDetail,
-  ClassroomGradebookRow,
-  ClassroomSummary,
-  Difficulty,
-  PlagiarismMatch,
+import {
+  ClassroomJoinRequestStatus,
+  RoleName,
+  type ClassroomAnnouncement,
+  type ClassroomAssignmentItem,
+  type ClassroomDetail,
+  type ClassroomGradebookRow,
+  type ClassroomNote,
+  type ClassroomRosterMember,
+  type ClassroomSummary,
+  type Difficulty,
+  type PlagiarismMatch,
 } from '@codearena/shared-types';
-import { AppError } from '../../shared/errors.js';
 import { notificationQueue } from '../../queues/notification.queue.js';
+import { AppError } from '../../shared/errors.js';
+import { recordAuditLog } from '../audit/audit.service.js';
 import { classroomsRepository } from './classrooms.repository.js';
 import type {
   ClassroomAnnouncementInput,
   CreateAssignmentInput,
   CreateClassroomInput,
+  CreateClassroomNoteInput,
+  JoinClassroomInput,
+  UpdateClassroomInput,
+  UpdateClassroomMemberInput,
+  UpdateClassroomNoteInput,
 } from './classrooms.schema.js';
 
 function tokenizeCode(sourceCode: string): Set<string> {
@@ -39,77 +50,320 @@ function generateJoinCode(): string {
   return randomBytes(4).toString('hex').toUpperCase();
 }
 
-function formatSummary(c: {
-  id: string;
-  name: string;
-  description: string;
-  joinCode: string;
-  teacherId: string;
-  teacher: { name: string };
-  _count: { members: number; assignments: number };
-}): ClassroomSummary {
+function canManageClassroom(
+  classroom: { teacherId: string },
+  userId: string,
+  roles: RoleName[] = [],
+): boolean {
+  return classroom.teacherId === userId || roles.includes(RoleName.PLATFORM_ADMIN);
+}
+
+function formatSummary(
+  c: {
+    id: string;
+    name: string;
+    description: string;
+    section?: string;
+    joinCode: string;
+    isJoinLocked?: boolean;
+    requiresApproval?: boolean;
+    teacherId: string;
+    teacher: { name: string };
+    _count: { members: number; assignments: number };
+    members?: Array<{ status: string }>;
+  },
+  viewerId?: string,
+): ClassroomSummary {
+  let myMembershipStatus: ClassroomJoinRequestStatus | 'OWNER' | undefined;
+  if (viewerId) {
+    if (c.teacherId === viewerId) myMembershipStatus = 'OWNER';
+    else if (c.members && c.members[0]) {
+      myMembershipStatus = c.members[0].status as ClassroomJoinRequestStatus;
+    }
+  }
   return {
     id: c.id,
     name: c.name,
     description: c.description,
+    section: c.section ?? '',
     joinCode: c.joinCode,
+    isJoinLocked: c.isJoinLocked ?? false,
+    requiresApproval: c.requiresApproval ?? false,
     teacherId: c.teacherId,
     teacherName: c.teacher.name,
     studentCount: c._count.members,
     assignmentCount: c._count.assignments,
+    ...(myMembershipStatus ? { myMembershipStatus } : {}),
   };
+}
+
+function formatRosterMember(m: {
+  studentId: string;
+  status?: string;
+  rollNumber: string;
+  section: string;
+  requestedAt?: Date;
+  reviewedAt?: Date | null;
+  reviewedById?: string | null;
+  joinedAt: Date;
+  student: { id: string; name: string; email: string };
+}): ClassroomRosterMember {
+  return {
+    studentId: m.student.id,
+    studentName: m.student.name,
+    studentEmail: m.student.email,
+    status: (m.status ?? ClassroomJoinRequestStatus.APPROVED) as ClassroomJoinRequestStatus,
+    rollNumber: m.rollNumber,
+    section: m.section,
+    requestedAt: (m.requestedAt ?? m.joinedAt).toISOString(),
+    reviewedAt: m.reviewedAt ? m.reviewedAt.toISOString() : null,
+    reviewedById: m.reviewedById ?? null,
+    joinedAt: m.joinedAt.toISOString(),
+  };
+}
+
+function formatAnnouncement(a: {
+  id: string;
+  classroomId: string;
+  authorId: string;
+  author: { name: string };
+  title: string;
+  bodyMarkdown: string;
+  isPinned: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}): ClassroomAnnouncement {
+  return {
+    id: a.id,
+    classroomId: a.classroomId,
+    authorId: a.authorId,
+    authorName: a.author.name,
+    title: a.title,
+    bodyMarkdown: a.bodyMarkdown,
+    isPinned: a.isPinned,
+    createdAt: a.createdAt.toISOString(),
+    updatedAt: a.updatedAt.toISOString(),
+  };
+}
+
+function formatNote(n: {
+  id: string;
+  classroomId: string;
+  authorId: string;
+  author: { name: string };
+  title: string;
+  contentMarkdown: string;
+  tagIds: string[];
+  createdAt: Date;
+  updatedAt: Date;
+}): ClassroomNote {
+  return {
+    id: n.id,
+    classroomId: n.classroomId,
+    authorId: n.authorId,
+    authorName: n.author.name,
+    title: n.title,
+    contentMarkdown: n.contentMarkdown,
+    tagIds: n.tagIds,
+    createdAt: n.createdAt.toISOString(),
+    updatedAt: n.updatedAt.toISOString(),
+  };
+}
+
+function escapeCsv(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+async function assertApprovedOrManager(
+  classroomId: string,
+  userId: string,
+  roles: RoleName[] = [],
+) {
+  const classroom = await classroomsRepository.findById(classroomId);
+  if (!classroom) {
+    throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+  }
+  const manager = canManageClassroom(classroom, userId, roles);
+  if (!manager) {
+    const membership = await classroomsRepository.findMembership(classroom.id, userId);
+    if (!membership || membership.status !== ClassroomJoinRequestStatus.APPROVED) {
+      throw new AppError(403, 'FORBIDDEN', 'Approved classroom membership required');
+    }
+  }
+  return { classroom, manager };
 }
 
 export const classroomsService = {
   async listMine(userId: string): Promise<ClassroomSummary[]> {
     const rows = await classroomsRepository.listForUser(userId);
-    return rows.map(formatSummary);
+    return rows.map((r) => formatSummary(r, userId));
   },
 
   async create(teacherId: string, input: CreateClassroomInput): Promise<ClassroomSummary> {
     const created = await classroomsRepository.create(teacherId, generateJoinCode(), input);
-    return formatSummary(created);
+    return formatSummary(created, teacherId);
   },
 
-  async join(studentId: string, joinCode: string): Promise<ClassroomSummary> {
-    const classroom = await classroomsRepository.findByJoinCode(joinCode);
+  async update(
+    classroomId: string,
+    actorId: string,
+    input: UpdateClassroomInput,
+    roles: RoleName[] = [],
+  ): Promise<ClassroomSummary> {
+    const existing = await classroomsRepository.findById(classroomId);
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(existing, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can update settings');
+    }
+    const updated = await classroomsRepository.updateClassroom(classroomId, input);
+    return formatSummary(updated, actorId);
+  },
+
+  async regenerateJoinCode(
+    classroomId: string,
+    actorId: string,
+    roles: RoleName[] = [],
+  ): Promise<ClassroomSummary> {
+    const existing = await classroomsRepository.findById(classroomId);
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(existing, actorId, roles)) {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Only the classroom teacher can regenerate the join code',
+      );
+    }
+
+    let nextCode = generateJoinCode();
+    if (nextCode === existing.joinCode) {
+      nextCode = generateJoinCode();
+    }
+    const updated = await classroomsRepository.updateJoinCode(classroomId, nextCode);
+    return formatSummary(updated, actorId);
+  },
+
+  async join(studentId: string, input: JoinClassroomInput): Promise<ClassroomSummary> {
+    const classroom = await classroomsRepository.findByJoinCode(input.joinCode);
     if (!classroom) {
       throw new AppError(404, 'NOT_FOUND', 'Invalid classroom join code');
     }
     if (classroom.teacherId === studentId) {
       throw new AppError(400, 'VALIDATION_ERROR', 'You are the teacher of this classroom');
     }
-
-    const existing = await classroomsRepository.findMembership(classroom.id, studentId);
-    if (existing) {
-      throw new AppError(409, 'CONFLICT', 'You are already enrolled in this classroom');
+    if (classroom.isJoinLocked) {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Enrollment for this classroom is currently locked by the teacher',
+      );
     }
 
-    await classroomsRepository.addMember(classroom.id, studentId);
-    return formatSummary({
-      ...classroom,
-      _count: {
-        members: classroom._count.members + 1,
-        assignments: classroom._count.assignments,
-      },
-    });
+    const existing = await classroomsRepository.findMembership(classroom.id, studentId);
+    const targetStatus = classroom.requiresApproval
+      ? ClassroomJoinRequestStatus.PENDING
+      : ClassroomJoinRequestStatus.APPROVED;
+
+    if (existing) {
+      if (existing.status === ClassroomJoinRequestStatus.APPROVED) {
+        throw new AppError(409, 'CONFLICT', 'You are already enrolled in this classroom');
+      }
+      if (existing.status === ClassroomJoinRequestStatus.PENDING) {
+        throw new AppError(409, 'CONFLICT', 'Your join request is already pending approval');
+      }
+      await classroomsRepository.reRequestMembership(
+        classroom.id,
+        studentId,
+        input.rollNumber ?? '',
+        input.section ?? '',
+        targetStatus,
+      );
+    } else {
+      await classroomsRepository.addMember(
+        classroom.id,
+        studentId,
+        input.rollNumber ?? '',
+        input.section ?? '',
+        targetStatus,
+      );
+    }
+
+    if (targetStatus === ClassroomJoinRequestStatus.PENDING) {
+      await notificationQueue.add('classroom-join-request', {
+        userId: classroom.teacherId,
+        channel: 'IN_APP',
+        type: 'CLASSROOM_JOIN_REQUEST',
+        title: `[${classroom.name}] New join request`,
+        body: 'A student requested to join your classroom and is waiting for approval.',
+        metadata: { classroomId: classroom.id, studentId },
+      });
+    }
+
+    return {
+      ...formatSummary({
+        ...classroom,
+        _count: {
+          members:
+            classroom._count.members +
+            (targetStatus === ClassroomJoinRequestStatus.APPROVED ? 1 : 0),
+          assignments: classroom._count.assignments,
+        },
+      }),
+      myMembershipStatus: targetStatus,
+    };
   },
 
-  async getById(classroomId: string, userId: string): Promise<ClassroomDetail> {
+  async getById(
+    classroomId: string,
+    userId: string,
+    roles: RoleName[] = [],
+  ): Promise<ClassroomDetail> {
     const classroom = await classroomsRepository.findById(classroomId);
     if (!classroom) {
       throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
     }
 
-    if (classroom.teacherId !== userId) {
+    const manager = canManageClassroom(classroom, userId, roles);
+    let myMembershipStatus: ClassroomJoinRequestStatus | 'OWNER' = 'OWNER';
+
+    if (!manager) {
       const membership = await classroomsRepository.findMembership(classroom.id, userId);
       if (!membership) {
         throw new AppError(403, 'FORBIDDEN', 'You do not have access to this classroom');
       }
+      myMembershipStatus = membership.status as ClassroomJoinRequestStatus;
+      if (
+        myMembershipStatus === ClassroomJoinRequestStatus.REJECTED ||
+        myMembershipStatus === ClassroomJoinRequestStatus.REMOVED
+      ) {
+        throw new AppError(403, 'FORBIDDEN', 'You do not have access to this classroom');
+      }
+      if (myMembershipStatus === ClassroomJoinRequestStatus.PENDING) {
+        return {
+          ...formatSummary(classroom),
+          joinCode: '',
+          myMembershipStatus,
+          assignments: [],
+          announcements: [],
+          notes: [],
+        };
+      }
     }
+
+    const [rosterRows, pendingRows, announcementRows, noteRows] = await Promise.all([
+      manager ? classroomsRepository.listMembers(classroom.id, 'APPROVED') : Promise.resolve([]),
+      manager ? classroomsRepository.listMembers(classroom.id, 'PENDING') : Promise.resolve([]),
+      classroomsRepository.listAnnouncements(classroom.id),
+      classroomsRepository.listNotes(classroom.id),
+    ]);
 
     return {
       ...formatSummary(classroom),
+      myMembershipStatus,
+      ...(manager ? { pendingCount: pendingRows.length } : {}),
       assignments: classroom.assignments.map((a) => ({
         id: a.id,
         problemId: a.problem.id,
@@ -119,19 +373,180 @@ export const classroomsService = {
         points: a.points,
         dueAt: a.dueAt ? a.dueAt.toISOString() : null,
       })),
+      announcements: announcementRows.map(formatAnnouncement),
+      notes: noteRows.map(formatNote),
+      ...(manager
+        ? {
+            roster: rosterRows.map(formatRosterMember),
+            pendingRequests: pendingRows.map(formatRosterMember),
+          }
+        : {}),
     };
+  },
+
+  async listMembers(
+    classroomId: string,
+    actorId: string,
+    roles: RoleName[] = [],
+    status?: ClassroomJoinRequestStatus,
+  ): Promise<ClassroomRosterMember[]> {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Only the classroom teacher can view the student roster',
+      );
+    }
+    const members = await classroomsRepository.listMembers(classroomId, status);
+    return members.map(formatRosterMember);
+  },
+
+  async reviewMember(
+    classroomId: string,
+    studentId: string,
+    actorId: string,
+    decision: 'APPROVED' | 'REJECTED' | 'REMOVED',
+    roles: RoleName[] = [],
+  ): Promise<ClassroomRosterMember> {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Only the classroom teacher can review membership requests',
+      );
+    }
+    const existing = await classroomsRepository.findMembership(classroomId, studentId);
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Student membership record not found');
+    }
+
+    const updated = await classroomsRepository.reviewMember(
+      classroomId,
+      studentId,
+      decision as ClassroomJoinRequestStatus,
+      actorId,
+    );
+
+    const statusLabel =
+      decision === 'APPROVED' ? 'approved' : decision === 'REJECTED' ? 'rejected' : 'removed';
+
+    await Promise.all([
+      notificationQueue.add('classroom-membership-inapp', {
+        userId: studentId,
+        channel: 'IN_APP',
+        type: `CLASSROOM_JOIN_${decision}`,
+        title: `[${classroom.name}] Membership ${statusLabel}`,
+        body:
+          decision === 'APPROVED'
+            ? `Your request to join ${classroom.name} has been approved.`
+            : decision === 'REJECTED'
+              ? `Your request to join ${classroom.name} was rejected by the teacher.`
+              : `You have been removed from ${classroom.name}.`,
+        metadata: { classroomId: classroom.id, status: decision },
+      }),
+      notificationQueue.add('classroom-membership-email', {
+        userId: studentId,
+        channel: 'EMAIL',
+        type: `CLASSROOM_JOIN_${decision}`,
+        title: `[CodeArena] ${classroom.name} — Membership ${statusLabel}`,
+        body:
+          decision === 'APPROVED'
+            ? `You now have access to assignments, announcements, and class notes in ${classroom.name}.`
+            : `Your membership status in ${classroom.name} is now ${decision}.`,
+        metadata: { classroomId: classroom.id, status: decision },
+      }),
+      recordAuditLog({
+        actorId,
+        action: `CLASSROOM_MEMBER_${decision}`,
+        entityType: 'ClassroomMember',
+        entityId: updated.id,
+        metadata: { classroomId, studentId, decision },
+      }),
+    ]);
+
+    return formatRosterMember(updated);
+  },
+
+  async updateMember(
+    classroomId: string,
+    studentId: string,
+    actorId: string,
+    input: UpdateClassroomMemberInput,
+    roles: RoleName[] = [],
+  ): Promise<ClassroomRosterMember> {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can update roster details');
+    }
+    const existing = await classroomsRepository.findMembership(classroomId, studentId);
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Student is not enrolled in this classroom');
+    }
+    const updated = await classroomsRepository.updateMember(classroomId, studentId, input);
+    return formatRosterMember(updated);
+  },
+
+  async removeMember(
+    classroomId: string,
+    studentId: string,
+    actorId: string,
+    roles: RoleName[] = [],
+  ) {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can remove students');
+    }
+    const result = await classroomsRepository.removeMember(classroomId, studentId, actorId);
+    if (result.count === 0) {
+      throw new AppError(404, 'NOT_FOUND', 'Student is not enrolled in this classroom');
+    }
+
+    await Promise.all([
+      notificationQueue.add('classroom-membership-removed', {
+        userId: studentId,
+        channel: 'IN_APP',
+        type: 'CLASSROOM_MEMBER_REMOVED',
+        title: `[${classroom.name}] Removed from classroom`,
+        body: `You have been removed from ${classroom.name}.`,
+        metadata: { classroomId: classroom.id },
+      }),
+      recordAuditLog({
+        actorId,
+        action: 'CLASSROOM_MEMBER_REMOVED',
+        entityType: 'ClassroomMember',
+        entityId: `${classroomId}:${studentId}`,
+        metadata: { classroomId, studentId },
+      }),
+    ]);
+
+    return { removed: true };
   },
 
   async createAssignment(
     classroomId: string,
-    teacherId: string,
+    actorId: string,
     input: CreateAssignmentInput,
+    roles: RoleName[] = [],
   ): Promise<ClassroomAssignmentItem> {
     const classroom = await classroomsRepository.findById(classroomId);
     if (!classroom) {
       throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
     }
-    if (classroom.teacherId !== teacherId) {
+    if (!canManageClassroom(classroom, actorId, roles)) {
       throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can add assignments');
     }
 
@@ -147,12 +562,16 @@ export const classroomsService = {
     };
   },
 
-  async gradebook(classroomId: string, teacherId: string): Promise<ClassroomGradebookRow[]> {
+  async gradebook(
+    classroomId: string,
+    actorId: string,
+    roles: RoleName[] = [],
+  ): Promise<ClassroomGradebookRow[]> {
     const data = await classroomsRepository.getGradebookData(classroomId);
     if (!data) {
       throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
     }
-    if (data.classroom.teacherId !== teacherId) {
+    if (!canManageClassroom(data.classroom, actorId, roles)) {
       throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can view the gradebook');
     }
 
@@ -179,6 +598,8 @@ export const classroomsService = {
         studentId: member.student.id,
         studentName: member.student.name,
         studentEmail: member.student.email,
+        rollNumber: member.rollNumber ?? '',
+        section: member.section ?? '',
         solvedAssignments,
         totalAssignments: data.classroom.assignments.length,
         totalPoints,
@@ -188,14 +609,15 @@ export const classroomsService = {
 
   async similarity(
     classroomId: string,
-    teacherId: string,
+    actorId: string,
     problemId: string,
+    roles: RoleName[] = [],
   ): Promise<PlagiarismMatch[]> {
     const data = await classroomsRepository.getAssignmentSubmissions(classroomId, problemId);
     if (!data) {
       throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
     }
-    if (data.classroom.teacherId !== teacherId) {
+    if (!canManageClassroom(data.classroom, actorId, roles)) {
       throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can check similarity');
     }
 
@@ -225,11 +647,14 @@ export const classroomsService = {
   },
 
   gradebookToCsv(rows: ClassroomGradebookRow[]): string {
-    const header = 'studentName,studentEmail,solvedAssignments,totalAssignments,totalPoints';
+    const header =
+      'rollNumber,section,studentName,studentEmail,solvedAssignments,totalAssignments,totalPoints';
     const lines = rows.map((r) =>
       [
-        `"${r.studentName.replace(/"/g, '""')}"`,
-        `"${r.studentEmail.replace(/"/g, '""')}"`,
+        escapeCsv(r.rollNumber),
+        escapeCsv(r.section),
+        escapeCsv(r.studentName),
+        escapeCsv(r.studentEmail),
         r.solvedAssignments,
         r.totalAssignments,
         r.totalPoints,
@@ -238,14 +663,38 @@ export const classroomsService = {
     return [header, ...lines].join('\n');
   },
 
-  async announce(classroomId: string, teacherId: string, input: ClassroomAnnouncementInput) {
+  async listAnnouncements(
+    classroomId: string,
+    userId: string,
+    roles: RoleName[] = [],
+  ): Promise<ClassroomAnnouncement[]> {
+    await assertApprovedOrManager(classroomId, userId, roles);
+    const rows = await classroomsRepository.listAnnouncements(classroomId);
+    return rows.map(formatAnnouncement);
+  },
+
+  async announce(
+    classroomId: string,
+    actorId: string,
+    input: ClassroomAnnouncementInput,
+    roles: RoleName[] = [],
+  ) {
     const classroom = await classroomsRepository.findClassroomMemberIds(classroomId);
     if (!classroom) {
       throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
     }
-    if (classroom.teacherId !== teacherId) {
+    if (!canManageClassroom(classroom, actorId, roles)) {
       throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can post announcements');
     }
+
+    const bodyText = (input.bodyMarkdown ?? input.body ?? '').trim();
+    const created = await classroomsRepository.createAnnouncement(
+      classroomId,
+      actorId,
+      input.title,
+      bodyText,
+      Boolean(input.isPinned),
+    );
 
     await Promise.all(
       classroom.members.map((member) =>
@@ -254,12 +703,128 @@ export const classroomsService = {
           channel: 'IN_APP',
           type: 'CLASSROOM_ANNOUNCEMENT',
           title: `[${classroom.name}] ${input.title}`,
-          body: input.body,
-          metadata: { classroomId: classroom.id },
+          body: bodyText,
+          metadata: { classroomId: classroom.id, announcementId: created.id },
         }),
       ),
     );
 
-    return { notifiedCount: classroom.members.length };
+    return {
+      announcement: formatAnnouncement(created),
+      notifiedCount: classroom.members.length,
+    };
+  },
+
+  async pinAnnouncement(
+    classroomId: string,
+    announcementId: string,
+    actorId: string,
+    isPinned: boolean,
+    roles: RoleName[] = [],
+  ): Promise<ClassroomAnnouncement> {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can pin announcements');
+    }
+    const updated = await classroomsRepository.updateAnnouncementPin(
+      classroomId,
+      announcementId,
+      isPinned,
+    );
+    if (!updated) {
+      throw new AppError(404, 'NOT_FOUND', 'Announcement not found');
+    }
+    return formatAnnouncement(updated);
+  },
+
+  async deleteAnnouncement(
+    classroomId: string,
+    announcementId: string,
+    actorId: string,
+    roles: RoleName[] = [],
+  ) {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can delete announcements');
+    }
+    const result = await classroomsRepository.deleteAnnouncement(classroomId, announcementId);
+    if (result.count === 0) {
+      throw new AppError(404, 'NOT_FOUND', 'Announcement not found');
+    }
+    return { deleted: true };
+  },
+
+  async listNotes(
+    classroomId: string,
+    userId: string,
+    roles: RoleName[] = [],
+  ): Promise<ClassroomNote[]> {
+    await assertApprovedOrManager(classroomId, userId, roles);
+    const rows = await classroomsRepository.listNotes(classroomId);
+    return rows.map(formatNote);
+  },
+
+  async createNote(
+    classroomId: string,
+    actorId: string,
+    input: CreateClassroomNoteInput,
+    roles: RoleName[] = [],
+  ): Promise<ClassroomNote> {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can create class notes');
+    }
+    const created = await classroomsRepository.createNote(classroomId, actorId, input);
+    return formatNote(created);
+  },
+
+  async updateNote(
+    classroomId: string,
+    noteId: string,
+    actorId: string,
+    input: UpdateClassroomNoteInput,
+    roles: RoleName[] = [],
+  ): Promise<ClassroomNote> {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can edit class notes');
+    }
+    const updated = await classroomsRepository.updateNote(classroomId, noteId, input);
+    if (!updated) {
+      throw new AppError(404, 'NOT_FOUND', 'Note not found');
+    }
+    return formatNote(updated);
+  },
+
+  async deleteNote(
+    classroomId: string,
+    noteId: string,
+    actorId: string,
+    roles: RoleName[] = [],
+  ) {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can delete class notes');
+    }
+    const result = await classroomsRepository.deleteNote(classroomId, noteId);
+    if (result.count === 0) {
+      throw new AppError(404, 'NOT_FOUND', 'Note not found');
+    }
+    return { deleted: true };
   },
 };

@@ -95,9 +95,12 @@ model User {
   discussionUpvotes   DiscussionUpvote[]
   duelsCreated        Duel[]               @relation("DuelCreator")
   duelsJoined         Duel[]               @relation("DuelOpponent")
-  classroomsTaught    Classroom[]          @relation("ClassroomTeacher")
-  classroomMembers    ClassroomMember[]
-  submissionReviews   SubmissionReview[]
+  classroomsTaught       Classroom[]             @relation("ClassroomTeacher")
+  classroomMembers       ClassroomMember[]
+  classroomReviews       ClassroomMember[]       @relation("ClassroomMemberReviewer")
+  classroomAnnouncements ClassroomAnnouncement[] @relation("ClassroomAnnouncementAuthor")
+  classroomNotes         ClassroomNote[]         @relation("ClassroomNoteAuthor")
+  submissionReviews      SubmissionReview[]
   auditLogs           AuditLog[]
   interviewsHosted    InterviewRoom[]      @relation("InterviewHost")
 
@@ -664,35 +667,89 @@ model Duel {
   @@map("duels")
 }
 
-model Classroom {
-  id          String   @id @default(uuid()) @db.Uuid
-  name        String
-  description String   @default("")
-  joinCode    String   @unique @map("join_code")
-  teacherId   String   @map("teacher_id") @db.Uuid
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+enum ClassroomJoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REMOVED
+}
 
-  teacher     User                  @relation("ClassroomTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
-  members     ClassroomMember[]
-  assignments ClassroomAssignment[]
+model Classroom {
+  id               String   @id @default(uuid()) @db.Uuid
+  name             String
+  description      String   @default("")
+  section          String   @default("")
+  joinCode         String   @unique @map("join_code")
+  isJoinLocked     Boolean  @default(false) @map("is_join_locked")
+  requiresApproval Boolean  @default(false) @map("requires_approval")
+  teacherId        String   @map("teacher_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  teacher       User                    @relation("ClassroomTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
+  members       ClassroomMember[]
+  assignments   ClassroomAssignment[]
+  announcements ClassroomAnnouncement[]
+  notes         ClassroomNote[]
 
   @@index([teacherId])
   @@map("classrooms")
 }
 
 model ClassroomMember {
-  id          String   @id @default(uuid()) @db.Uuid
-  classroomId String   @map("classroom_id") @db.Uuid
-  studentId   String   @map("student_id") @db.Uuid
-  joinedAt    DateTime @default(now()) @map("joined_at") @db.Timestamptz
+  id           String                     @id @default(uuid()) @db.Uuid
+  classroomId  String                     @map("classroom_id") @db.Uuid
+  studentId    String                     @map("student_id") @db.Uuid
+  status       ClassroomJoinRequestStatus @default(PENDING)
+  rollNumber   String                     @default("") @map("roll_number")
+  section      String                     @default("")
+  requestedAt  DateTime                   @default(now()) @map("requested_at") @db.Timestamptz
+  reviewedAt   DateTime?                  @map("reviewed_at") @db.Timestamptz
+  reviewedById String?                    @map("reviewed_by_id") @db.Uuid
+  joinedAt     DateTime                   @default(now()) @map("joined_at") @db.Timestamptz
 
-  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
-  student   User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  classroom  Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  student    User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  reviewedBy User?     @relation("ClassroomMemberReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
 
   @@unique([classroomId, studentId])
+  @@index([classroomId, status])
   @@index([studentId])
   @@map("classroom_members")
+}
+
+model ClassroomAnnouncement {
+  id           String   @id @default(uuid()) @db.Uuid
+  classroomId  String   @map("classroom_id") @db.Uuid
+  authorId     String   @map("author_id") @db.Uuid
+  title        String
+  bodyMarkdown String   @map("body_markdown")
+  isPinned     Boolean  @default(false) @map("is_pinned")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  author    User      @relation("ClassroomAnnouncementAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([classroomId, isPinned, createdAt])
+  @@map("classroom_announcements")
+}
+
+model ClassroomNote {
+  id              String   @id @default(uuid()) @db.Uuid
+  classroomId     String   @map("classroom_id") @db.Uuid
+  authorId        String   @map("author_id") @db.Uuid
+  title           String
+  contentMarkdown String   @map("content_markdown")
+  tagIds          String[] @default([]) @map("tag_ids")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  author    User      @relation("ClassroomNoteAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([classroomId, updatedAt])
+  @@map("classroom_notes")
 }
 
 model ClassroomAssignment {

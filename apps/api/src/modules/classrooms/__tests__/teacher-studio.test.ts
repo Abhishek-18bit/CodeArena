@@ -19,6 +19,7 @@ vi.mock('../classrooms.repository.js', () => ({
     getGradebookData: vi.fn(),
     getAssignmentSubmissions: vi.fn(),
     findClassroomMemberIds: vi.fn(),
+    createAnnouncement: vi.fn(),
   },
 }));
 
@@ -92,6 +93,17 @@ describe('Teacher Studio: Contests, Announcements & CSV Gradebook', () => {
       teacherId,
       members: [{ studentId: 's1' }, { studentId: 's2' }],
     });
+    vi.mocked(classroomsRepository.createAnnouncement).mockResolvedValue({
+      id: 'ann-1',
+      classroomId,
+      authorId: teacherId,
+      title: 'Lab Reminder',
+      bodyMarkdown: 'Submit before Friday 5 PM.',
+      isPinned: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      author: { name: 'Prof. Ada' },
+    });
 
     const res = await request(app)
       .post(`/api/v1/classrooms/${classroomId}/announce`)
@@ -103,6 +115,7 @@ describe('Teacher Studio: Contests, Announcements & CSV Gradebook', () => {
 
     expect(res.status).toBe(201);
     expect(res.body.data.notifiedCount).toBe(2);
+    expect(res.body.data.announcement.title).toBe('Lab Reminder');
     expect(notificationQueue.add).toHaveBeenCalledTimes(2);
   });
 
@@ -112,7 +125,10 @@ describe('Teacher Studio: Contests, Announcements & CSV Gradebook', () => {
         id: classroomId,
         name: 'CS101',
         description: '',
+        section: 'CSE-A',
         joinCode: 'ABCD1234',
+        isJoinLocked: false,
+        requiresApproval: false,
         teacherId,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -121,6 +137,12 @@ describe('Teacher Studio: Contests, Announcements & CSV Gradebook', () => {
             id: 'm1',
             classroomId,
             studentId: 's1',
+            status: 'APPROVED',
+            rollNumber: '21CSE001',
+            section: 'CSE-A',
+            requestedAt: new Date(),
+            reviewedAt: new Date(),
+            reviewedById: teacherId,
             joinedAt: new Date(),
             student: { id: 's1', name: 'Alice', email: 'alice@codearena.dev' },
           },
@@ -136,6 +158,6 @@ describe('Teacher Studio: Contests, Announcements & CSV Gradebook', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('text/csv');
-    expect(res.text).toContain('"Alice","alice@codearena.dev",1,1,100');
+    expect(res.text).toContain('"21CSE001","CSE-A","Alice","alice@codearena.dev",1,1,100');
   });
 });

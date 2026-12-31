@@ -189,10 +189,59 @@ export const createDuelSchema = z.object({
 export const createClassroomSchema = z.object({
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(500).default(''),
+  section: z.string().trim().max(40).default(''),
+  requiresApproval: z.boolean().default(false),
 });
+
+export const updateClassroomSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120).optional(),
+    description: z.string().trim().max(500).optional(),
+    section: z.string().trim().max(40).optional(),
+    isJoinLocked: z.boolean().optional(),
+    requiresApproval: z.boolean().optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one field must be provided',
+  });
 
 export const joinClassroomSchema = z.object({
   joinCode: z.string().trim().min(4).max(16).toUpperCase(),
+  rollNumber: z.string().trim().max(40).default(''),
+  section: z.string().trim().max(40).default(''),
+});
+
+export const updateClassroomMemberSchema = z
+  .object({
+    rollNumber: z.string().trim().max(40).optional(),
+    section: z.string().trim().max(40).optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one field must be provided',
+  });
+
+export const reviewClassroomMemberSchema = z.object({
+  decision: z.enum(['APPROVED', 'REJECTED', 'REMOVED']),
+});
+
+export const createClassroomNoteSchema = z.object({
+  title: z.string().trim().min(2).max(160),
+  contentMarkdown: z.string().trim().min(1).max(20_000),
+  tagIds: z.array(z.string().trim().min(1).max(60)).max(12).default([]),
+});
+
+export const updateClassroomNoteSchema = z
+  .object({
+    title: z.string().trim().min(2).max(160).optional(),
+    contentMarkdown: z.string().trim().min(1).max(20_000).optional(),
+    tagIds: z.array(z.string().trim().min(1).max(60)).max(12).optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one field must be provided',
+  });
+
+export const pinClassroomAnnouncementSchema = z.object({
+  isPinned: z.boolean(),
 });
 
 export const createAssignmentSchema = z.object({
@@ -218,7 +267,11 @@ export const submissionReviewSchema = z.object({
 
 export const classroomAnnouncementSchema = z.object({
   title: z.string().trim().min(2).max(150),
-  body: z.string().trim().min(2).max(2000),
+  body: z.string().trim().min(2).max(5000).optional(),
+  bodyMarkdown: z.string().trim().min(2).max(5000).optional(),
+  isPinned: z.boolean().optional().default(false),
+}).refine((d) => Boolean((d.bodyMarkdown ?? d.body ?? '').trim()), {
+  message: 'Announcement message is required',
 });
 
 export const ssoLoginSchema = z.object({
@@ -406,7 +459,13 @@ export type StreakFreezeInput = z.infer<typeof streakFreezeSchema>;
 export type CreateDiscussionInput = z.infer<typeof createDiscussionSchema>;
 export type CreateDuelInput = z.infer<typeof createDuelSchema>;
 export type CreateClassroomInput = z.infer<typeof createClassroomSchema>;
+export type UpdateClassroomInput = z.infer<typeof updateClassroomSchema>;
 export type JoinClassroomInput = z.infer<typeof joinClassroomSchema>;
+export type UpdateClassroomMemberInput = z.infer<typeof updateClassroomMemberSchema>;
+export type ReviewClassroomMemberInput = z.infer<typeof reviewClassroomMemberSchema>;
+export type CreateClassroomNoteInput = z.infer<typeof createClassroomNoteSchema>;
+export type UpdateClassroomNoteInput = z.infer<typeof updateClassroomNoteSchema>;
+export type PinClassroomAnnouncementInput = z.infer<typeof pinClassroomAnnouncementSchema>;
 export type CreateAssignmentInput = z.infer<typeof createAssignmentSchema>;
 export type GoogleAuthInput = z.infer<typeof googleAuthSchema>;
 export type IntegrityEventInput = z.infer<typeof integrityEventSchema>;

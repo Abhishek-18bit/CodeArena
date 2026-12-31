@@ -7,20 +7,26 @@ import { classroomsController } from './classrooms.controller.js';
 import {
   classroomAnnouncementSchema,
   createAssignmentSchema,
+  createClassroomNoteSchema,
   createClassroomSchema,
   joinClassroomSchema,
+  pinClassroomAnnouncementSchema,
+  reviewClassroomMemberSchema,
+  updateClassroomMemberSchema,
+  updateClassroomNoteSchema,
+  updateClassroomSchema,
 } from './classrooms.schema.js';
 
 export const classroomsRouter: Router = Router();
 
-classroomsRouter.get('/', authenticate, classroomsController.listMine);
-classroomsRouter.post(
-  '/',
-  authenticate,
-  authorize(RoleName.TEACHER, RoleName.INSTITUTION_ADMIN, RoleName.PLATFORM_ADMIN),
-  validateBody(createClassroomSchema),
-  classroomsController.create,
+const teacherOnly = authorize(
+  RoleName.TEACHER,
+  RoleName.INSTITUTION_ADMIN,
+  RoleName.PLATFORM_ADMIN,
 );
+
+classroomsRouter.get('/', authenticate, classroomsController.listMine);
+classroomsRouter.post('/', authenticate, teacherOnly, validateBody(createClassroomSchema), classroomsController.create);
 classroomsRouter.post(
   '/join',
   authenticate,
@@ -29,29 +35,67 @@ classroomsRouter.post(
   classroomsController.join,
 );
 classroomsRouter.get('/:id', authenticate, classroomsController.getById);
+classroomsRouter.patch('/:id', authenticate, teacherOnly, validateBody(updateClassroomSchema), classroomsController.update);
+classroomsRouter.post('/:id/regenerate-code', authenticate, teacherOnly, classroomsController.regenerateJoinCode);
+classroomsRouter.get('/:id/members', authenticate, teacherOnly, classroomsController.listMembers);
+classroomsRouter.post(
+  '/:id/members/:studentId/review',
+  authenticate,
+  teacherOnly,
+  validateBody(reviewClassroomMemberSchema),
+  classroomsController.reviewMember,
+);
+classroomsRouter.patch(
+  '/:id/members/:studentId',
+  authenticate,
+  teacherOnly,
+  validateBody(updateClassroomMemberSchema),
+  classroomsController.updateMember,
+);
+classroomsRouter.delete('/:id/members/:studentId', authenticate, teacherOnly, classroomsController.removeMember);
 classroomsRouter.post(
   '/:id/assignments',
   authenticate,
-  authorize(RoleName.TEACHER, RoleName.INSTITUTION_ADMIN, RoleName.PLATFORM_ADMIN),
+  teacherOnly,
   validateBody(createAssignmentSchema),
   classroomsController.createAssignment,
 );
-classroomsRouter.get(
-  '/:id/gradebook',
-  authenticate,
-  authorize(RoleName.TEACHER, RoleName.INSTITUTION_ADMIN, RoleName.PLATFORM_ADMIN),
-  classroomsController.gradebook,
-);
-classroomsRouter.get(
-  '/:id/similarity',
-  authenticate,
-  authorize(RoleName.TEACHER, RoleName.INSTITUTION_ADMIN, RoleName.PLATFORM_ADMIN),
-  classroomsController.similarity,
-);
+classroomsRouter.get('/:id/gradebook', authenticate, teacherOnly, classroomsController.gradebook);
+classroomsRouter.get('/:id/similarity', authenticate, teacherOnly, classroomsController.similarity);
+classroomsRouter.get('/:id/announcements', authenticate, classroomsController.listAnnouncements);
 classroomsRouter.post(
   '/:id/announce',
   authenticate,
-  authorize(RoleName.TEACHER, RoleName.INSTITUTION_ADMIN, RoleName.PLATFORM_ADMIN),
+  teacherOnly,
   validateBody(classroomAnnouncementSchema),
   classroomsController.announce,
 );
+classroomsRouter.patch(
+  '/:id/announcements/:announcementId/pin',
+  authenticate,
+  teacherOnly,
+  validateBody(pinClassroomAnnouncementSchema),
+  classroomsController.pinAnnouncement,
+);
+classroomsRouter.delete(
+  '/:id/announcements/:announcementId',
+  authenticate,
+  teacherOnly,
+  classroomsController.deleteAnnouncement,
+);
+classroomsRouter.get('/:id/notes', authenticate, classroomsController.listNotes);
+classroomsRouter.post(
+  '/:id/notes',
+  authenticate,
+  teacherOnly,
+  validateBody(createClassroomNoteSchema),
+  classroomsController.createNote,
+);
+classroomsRouter.patch(
+  '/:id/notes/:noteId',
+  authenticate,
+  teacherOnly,
+  validateBody(updateClassroomNoteSchema),
+  classroomsController.updateNote,
+);
+classroomsRouter.delete('/:id/notes/:noteId', authenticate, teacherOnly, classroomsController.deleteNote);

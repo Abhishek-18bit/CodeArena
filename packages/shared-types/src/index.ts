@@ -373,15 +373,64 @@ export interface DuelRoom {
   createdAt: string;
 }
 
+export enum ClassroomJoinRequestStatus {
+  PENDING = 'PENDING',
+  APPROVED = 'APPROVED',
+  REJECTED = 'REJECTED',
+  REMOVED = 'REMOVED',
+}
+
 export interface ClassroomSummary {
   id: string;
   name: string;
   description: string;
+  section: string;
   joinCode: string;
+  isJoinLocked: boolean;
+  requiresApproval: boolean;
   teacherId: string;
   teacherName: string;
   studentCount: number;
   assignmentCount: number;
+  pendingCount?: number;
+  myMembershipStatus?: ClassroomJoinRequestStatus | 'OWNER';
+}
+
+export interface ClassroomRosterMember {
+  studentId: string;
+  studentName: string;
+  studentEmail: string;
+  status: ClassroomJoinRequestStatus;
+  rollNumber: string;
+  section: string;
+  requestedAt: string;
+  reviewedAt: string | null;
+  reviewedById: string | null;
+  joinedAt: string;
+}
+
+export interface ClassroomAnnouncement {
+  id: string;
+  classroomId: string;
+  authorId: string;
+  authorName: string;
+  title: string;
+  bodyMarkdown: string;
+  isPinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClassroomNote {
+  id: string;
+  classroomId: string;
+  authorId: string;
+  authorName: string;
+  title: string;
+  contentMarkdown: string;
+  tagIds: string[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ClassroomAssignmentItem {
@@ -396,12 +445,18 @@ export interface ClassroomAssignmentItem {
 
 export interface ClassroomDetail extends ClassroomSummary {
   assignments: ClassroomAssignmentItem[];
+  roster?: ClassroomRosterMember[];
+  pendingRequests?: ClassroomRosterMember[];
+  announcements?: ClassroomAnnouncement[];
+  notes?: ClassroomNote[];
 }
 
 export interface ClassroomGradebookRow {
   studentId: string;
   studentName: string;
   studentEmail: string;
+  rollNumber: string;
+  section: string;
   solvedAssignments: number;
   totalAssignments: number;
   totalPoints: number;

@@ -13,9 +13,13 @@ import type {
   AuditLogItem,
   AuthResult,
   AuthTokens,
+  ClassroomAnnouncement,
   ClassroomAssignmentItem,
   ClassroomDetail,
   ClassroomGradebookRow,
+  ClassroomJoinRequestStatus,
+  ClassroomNote,
+  ClassroomRosterMember,
   ClassroomSummary,
   CodeSnapshotItem,
   ComplexityAnalysisResult,
@@ -370,17 +374,69 @@ export function createApiClient(config: ApiClientConfig) {
     },
     classrooms: {
       listMine: () => request<ClassroomSummary[]>('/api/v1/classrooms'),
-      create: (input: { name: string; description?: string }) =>
+      create: (input: {
+        name: string;
+        description?: string;
+        section?: string;
+        requiresApproval?: boolean;
+      }) =>
         request<ClassroomSummary>('/api/v1/classrooms', {
           method: 'POST',
           body: JSON.stringify(input),
         }),
-      join: (joinCode: string) =>
+      update: (
+        classroomId: string,
+        input: {
+          name?: string;
+          description?: string;
+          section?: string;
+          isJoinLocked?: boolean;
+          requiresApproval?: boolean;
+        },
+      ) =>
+        request<ClassroomSummary>(`/api/v1/classrooms/${classroomId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        }),
+      regenerateJoinCode: (classroomId: string) =>
+        request<ClassroomSummary>(`/api/v1/classrooms/${classroomId}/regenerate-code`, {
+          method: 'POST',
+        }),
+      join: (input: string | { joinCode: string; rollNumber?: string; section?: string }) =>
         request<ClassroomSummary>('/api/v1/classrooms/join', {
           method: 'POST',
-          body: JSON.stringify({ joinCode }),
+          body: JSON.stringify(typeof input === 'string' ? { joinCode: input } : input),
         }),
       getById: (id: string) => request<ClassroomDetail>(`/api/v1/classrooms/${id}`),
+      listMembers: (classroomId: string, status?: ClassroomJoinRequestStatus) =>
+        request<ClassroomRosterMember[]>(
+          `/api/v1/classrooms/${classroomId}/members${status ? `?status=${status}` : ''}`,
+        ),
+      reviewMember: (
+        classroomId: string,
+        studentId: string,
+        decision: 'APPROVED' | 'REJECTED' | 'REMOVED',
+      ) =>
+        request<ClassroomRosterMember>(
+          `/api/v1/classrooms/${classroomId}/members/${studentId}/review`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ decision }),
+          },
+        ),
+      updateMember: (
+        classroomId: string,
+        studentId: string,
+        input: { rollNumber?: string; section?: string },
+      ) =>
+        request<ClassroomRosterMember>(`/api/v1/classrooms/${classroomId}/members/${studentId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        }),
+      removeMember: (classroomId: string, studentId: string) =>
+        request<{ removed: boolean }>(`/api/v1/classrooms/${classroomId}/members/${studentId}`, {
+          method: 'DELETE',
+        }),
       createAssignment: (
         classroomId: string,
         input: { problemId: string; title: string; points?: number; dueAt?: string },
@@ -395,10 +451,54 @@ export function createApiClient(config: ApiClientConfig) {
         request<PlagiarismMatch[]>(
           `/api/v1/classrooms/${classroomId}/similarity?problemId=${problemId}`,
         ),
-      announce: (classroomId: string, input: { title: string; body: string }) =>
-        request<{ notifiedCount: number }>(`/api/v1/classrooms/${classroomId}/announce`, {
+      listAnnouncements: (classroomId: string) =>
+        request<ClassroomAnnouncement[]>(`/api/v1/classrooms/${classroomId}/announcements`),
+      announce: (
+        classroomId: string,
+        input: { title: string; body?: string; bodyMarkdown?: string; isPinned?: boolean },
+      ) =>
+        request<{ announcement: ClassroomAnnouncement; notifiedCount: number }>(
+          `/api/v1/classrooms/${classroomId}/announce`,
+          {
+            method: 'POST',
+            body: JSON.stringify(input),
+          },
+        ),
+      pinAnnouncement: (classroomId: string, announcementId: string, isPinned: boolean) =>
+        request<ClassroomAnnouncement>(
+          `/api/v1/classrooms/${classroomId}/announcements/${announcementId}/pin`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ isPinned }),
+          },
+        ),
+      deleteAnnouncement: (classroomId: string, announcementId: string) =>
+        request<{ deleted: boolean }>(
+          `/api/v1/classrooms/${classroomId}/announcements/${announcementId}`,
+          { method: 'DELETE' },
+        ),
+      listNotes: (classroomId: string) =>
+        request<ClassroomNote[]>(`/api/v1/classrooms/${classroomId}/notes`),
+      createNote: (
+        classroomId: string,
+        input: { title: string; contentMarkdown: string; tagIds?: string[] },
+      ) =>
+        request<ClassroomNote>(`/api/v1/classrooms/${classroomId}/notes`, {
           method: 'POST',
           body: JSON.stringify(input),
+        }),
+      updateNote: (
+        classroomId: string,
+        noteId: string,
+        input: { title?: string; contentMarkdown?: string; tagIds?: string[] },
+      ) =>
+        request<ClassroomNote>(`/api/v1/classrooms/${classroomId}/notes/${noteId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        }),
+      deleteNote: (classroomId: string, noteId: string) =>
+        request<{ deleted: boolean }>(`/api/v1/classrooms/${classroomId}/notes/${noteId}`, {
+          method: 'DELETE',
         }),
     },
     notifications: {

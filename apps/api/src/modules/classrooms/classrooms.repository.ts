@@ -1,17 +1,48 @@
-import { ExecutionMode, Verdict } from '@prisma/client';
+import { ClassroomJoinRequestStatus, ExecutionMode, Verdict } from '@prisma/client';
 import { prisma } from '../../config/database.js';
-import type { CreateAssignmentInput, CreateClassroomInput } from './classrooms.schema.js';
+import type {
+  CreateAssignmentInput,
+  CreateClassroomInput,
+  CreateClassroomNoteInput,
+  UpdateClassroomInput,
+  UpdateClassroomMemberInput,
+  UpdateClassroomNoteInput,
+} from './classrooms.schema.js';
+
+const approvedMemberCount = {
+  select: {
+    members: { where: { status: ClassroomJoinRequestStatus.APPROVED } },
+    assignments: true,
+  },
+};
 
 export const classroomsRepository = {
   listForUser(userId: string) {
     return prisma.classroom.findMany({
       where: {
-        OR: [{ teacherId: userId }, { members: { some: { studentId: userId } } }],
+        OR: [
+          { teacherId: userId },
+          {
+            members: {
+              some: {
+                studentId: userId,
+                status: {
+                  in: [ClassroomJoinRequestStatus.APPROVED, ClassroomJoinRequestStatus.PENDING],
+                },
+              },
+            },
+          },
+        ],
       },
       orderBy: { createdAt: 'desc' },
       include: {
         teacher: { select: { name: true } },
-        _count: { select: { members: true, assignments: true } },
+        _count: approvedMemberCount,
+        members: {
+          where: { studentId: userId },
+          select: { status: true },
+          take: 1,
+        },
       },
     });
   },
@@ -23,10 +54,42 @@ export const classroomsRepository = {
         joinCode,
         name: input.name,
         description: input.description,
+        section: input.section,
+        requiresApproval: input.requiresApproval ?? false,
       },
       include: {
         teacher: { select: { name: true } },
-        _count: { select: { members: true, assignments: true } },
+        _count: approvedMemberCount,
+      },
+    });
+  },
+
+  updateClassroom(classroomId: string, input: UpdateClassroomInput) {
+    return prisma.classroom.update({
+      where: { id: classroomId },
+      data: {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.section !== undefined ? { section: input.section } : {}),
+        ...(input.isJoinLocked !== undefined ? { isJoinLocked: input.isJoinLocked } : {}),
+        ...(input.requiresApproval !== undefined
+          ? { requiresApproval: input.requiresApproval }
+          : {}),
+      },
+      include: {
+        teacher: { select: { name: true } },
+        _count: approvedMemberCount,
+      },
+    });
+  },
+
+  updateJoinCode(classroomId: string, joinCode: string) {
+    return prisma.classroom.update({
+      where: { id: classroomId },
+      data: { joinCode },
+      include: {
+        teacher: { select: { name: true } },
+        _count: approvedMemberCount,
       },
     });
   },
@@ -36,7 +99,7 @@ export const classroomsRepository = {
       where: { joinCode },
       include: {
         teacher: { select: { name: true } },
-        _count: { select: { members: true, assignments: true } },
+        _count: approvedMemberCount,
       },
     });
   },
@@ -47,9 +110,105 @@ export const classroomsRepository = {
     });
   },
 
-  addMember(classroomId: string, studentId: string) {
+  addMember(
+    classroomId: string,
+    studentId: string,
+    rollNumber = '',
+    section = '',
+    status: ClassroomJoinRequestStatus = ClassroomJoinRequestStatus.APPROVED,
+    reviewedById?: string,
+  ) {
+    const now = new Date();
     return prisma.classroomMember.create({
-      data: { classroomId, studentId },
+      data: {
+        classroomId,
+        studentId,
+        rollNumber,
+        section,
+        status,
+        requestedAt: now,
+        reviewedAt: status === ClassroomJoinRequestStatus.APPROVED ? now : null,
+        reviewedById: status === ClassroomJoinRequestStatus.APPROVED ? (reviewedById ?? null) : null,
+      },
+    });
+  },
+
+  reRequestMembership(
+    classroomId: string,
+    studentId: string,
+    rollNumber: string,
+    section: string,
+    status: ClassroomJoinRequestStatus,
+  ) {
+    const now = new Date();
+    return prisma.classroomMember.update({
+      where: { classroomId_studentId: { classroomId, studentId } },
+      data: {
+        rollNumber,
+        section,
+        status,
+        requestedAt: now,
+        reviewedAt: status === ClassroomJoinRequestStatus.APPROVED ? now : null,
+        reviewedById: null,
+      },
+    });
+  },
+
+  listMembers(classroomId: string, status?: ClassroomJoinRequestStatus) {
+    return prisma.classroomMember.findMany({
+      where: {
+        classroomId,
+        ...(status ? { status } : { status: ClassroomJoinRequestStatus.APPROVED }),
+      },
+      orderBy: [{ rollNumber: 'asc' }, { requestedAt: 'asc' }],
+      include: {
+        student: { select: { id: true, name: true, email: true } },
+      },
+    });
+  },
+
+  reviewMember(
+    classroomId: string,
+    studentId: string,
+    status: ClassroomJoinRequestStatus,
+    reviewedById: string,
+  ) {
+    const now = new Date();
+    return prisma.classroomMember.update({
+      where: { classroomId_studentId: { classroomId, studentId } },
+      data: {
+        status,
+        reviewedAt: now,
+        reviewedById,
+        ...(status === ClassroomJoinRequestStatus.APPROVED ? { joinedAt: now } : {}),
+      },
+      include: {
+        student: { select: { id: true, name: true, email: true } },
+      },
+    });
+  },
+
+  updateMember(classroomId: string, studentId: string, input: UpdateClassroomMemberInput) {
+    return prisma.classroomMember.update({
+      where: { classroomId_studentId: { classroomId, studentId } },
+      data: {
+        ...(input.rollNumber !== undefined ? { rollNumber: input.rollNumber } : {}),
+        ...(input.section !== undefined ? { section: input.section } : {}),
+      },
+      include: {
+        student: { select: { id: true, name: true, email: true } },
+      },
+    });
+  },
+
+  removeMember(classroomId: string, studentId: string, reviewedById?: string) {
+    return prisma.classroomMember.updateMany({
+      where: { classroomId, studentId, status: { not: ClassroomJoinRequestStatus.REMOVED } },
+      data: {
+        status: ClassroomJoinRequestStatus.REMOVED,
+        reviewedAt: new Date(),
+        reviewedById: reviewedById ?? null,
+      },
     });
   },
 
@@ -58,7 +217,7 @@ export const classroomsRepository = {
       where: { id: classroomId },
       include: {
         teacher: { select: { name: true } },
-        _count: { select: { members: true, assignments: true } },
+        _count: approvedMemberCount,
         assignments: {
           orderBy: { createdAt: 'desc' },
           include: {
@@ -89,6 +248,8 @@ export const classroomsRepository = {
       where: { id: classroomId },
       include: {
         members: {
+          where: { status: ClassroomJoinRequestStatus.APPROVED },
+          orderBy: [{ rollNumber: 'asc' }, { joinedAt: 'asc' }],
           include: {
             student: { select: { id: true, name: true, email: true } },
           },
@@ -125,7 +286,10 @@ export const classroomsRepository = {
     const classroom = await prisma.classroom.findUnique({
       where: { id: classroomId },
       include: {
-        members: { select: { studentId: true } },
+        members: {
+          where: { status: ClassroomJoinRequestStatus.APPROVED },
+          select: { studentId: true },
+        },
       },
     });
     if (!classroom) return null;
@@ -158,8 +322,105 @@ export const classroomsRepository = {
         id: true,
         name: true,
         teacherId: true,
-        members: { select: { studentId: true } },
+        members: {
+          where: { status: ClassroomJoinRequestStatus.APPROVED },
+          select: { studentId: true },
+        },
       },
+    });
+  },
+
+  listAnnouncements(classroomId: string) {
+    return prisma.classroomAnnouncement.findMany({
+      where: { classroomId },
+      orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
+      include: {
+        author: { select: { name: true } },
+      },
+    });
+  },
+
+  createAnnouncement(
+    classroomId: string,
+    authorId: string,
+    title: string,
+    bodyMarkdown: string,
+    isPinned: boolean,
+  ) {
+    return prisma.classroomAnnouncement.create({
+      data: { classroomId, authorId, title, bodyMarkdown, isPinned },
+      include: { author: { select: { name: true } } },
+    });
+  },
+
+  updateAnnouncementPin(classroomId: string, announcementId: string, isPinned: boolean) {
+    return prisma.classroomAnnouncement.findFirst({
+      where: { id: announcementId, classroomId },
+      select: { id: true },
+    }).then((found) => {
+      if (!found) return null;
+      return prisma.classroomAnnouncement.update({
+        where: { id: announcementId },
+        data: { isPinned },
+        include: { author: { select: { name: true } } },
+      });
+    });
+  },
+
+  deleteAnnouncement(classroomId: string, announcementId: string) {
+    return prisma.classroomAnnouncement.deleteMany({
+      where: { id: announcementId, classroomId },
+    });
+  },
+
+  listNotes(classroomId: string) {
+    return prisma.classroomNote.findMany({
+      where: { classroomId },
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        author: { select: { name: true } },
+      },
+    });
+  },
+
+  createNote(classroomId: string, authorId: string, input: CreateClassroomNoteInput) {
+    return prisma.classroomNote.create({
+      data: {
+        classroomId,
+        authorId,
+        title: input.title,
+        contentMarkdown: input.contentMarkdown,
+        tagIds: input.tagIds,
+      },
+      include: { author: { select: { name: true } } },
+    });
+  },
+
+  updateNote(classroomId: string, noteId: string, input: UpdateClassroomNoteInput) {
+    return prisma.classroomNote
+      .findFirst({
+        where: { id: noteId, classroomId },
+        select: { id: true },
+      })
+      .then((found) => {
+        if (!found) return null;
+        return prisma.classroomNote.update({
+          where: { id: noteId },
+          data: {
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.contentMarkdown !== undefined
+              ? { contentMarkdown: input.contentMarkdown }
+              : {}),
+            ...(input.tagIds !== undefined ? { tagIds: input.tagIds } : {}),
+          },
+          include: { author: { select: { name: true } } },
+        });
+      });
+  },
+
+  deleteNote(classroomId: string, noteId: string) {
+    return prisma.classroomNote.deleteMany({
+      where: { id: noteId, classroomId },
     });
   },
 };
