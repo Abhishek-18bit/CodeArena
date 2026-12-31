@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { RoleName } from '@codearena/shared-types';
@@ -8,6 +8,7 @@ export interface AccessTokenPayload {
   sub: string;
   email: string;
   roles: RoleName[];
+  emailVerified?: boolean;
 }
 
 const BCRYPT_ROUNDS = 12;
@@ -27,6 +28,22 @@ export function generateOpaqueToken(): string {
 
 export function hashToken(rawToken: string): string {
   return createHash('sha256').update(rawToken).digest('hex');
+}
+
+export function generateEmailOtp(): string {
+  return String(randomInt(100000, 1000000));
+}
+
+export function hashEmailOtp(userId: string, otp: string): string {
+  return createHmac('sha256', env.OTP_PEPPER).update(`${userId}:${otp}`).digest('hex');
+}
+
+export function verifyEmailOtpHash(userId: string, otp: string, storedHash: string): boolean {
+  const expected = hashEmailOtp(userId, otp);
+  const a = Buffer.from(expected, 'hex');
+  const b = Buffer.from(storedHash, 'hex');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
 }
 
 export function signAccessToken(payload: AccessTokenPayload): string {

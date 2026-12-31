@@ -21,6 +21,7 @@ function formatUserProfile(user: {
   avatarUrl: string | null;
   rating?: number;
   maxRating?: number;
+  emailVerified?: boolean;
   emailVerifiedAt: Date | null;
   createdAt: Date;
   userRoles: Array<{ role: { name: string } }>;
@@ -33,6 +34,7 @@ function formatUserProfile(user: {
     avatarUrl: user.avatarUrl,
     rating: user.rating ?? 1200,
     maxRating: user.maxRating ?? 1200,
+    emailVerified: user.emailVerified ?? Boolean(user.emailVerifiedAt),
     emailVerifiedAt: user.emailVerifiedAt,
     createdAt: user.createdAt,
     roles: user.userRoles.map((ur) => ur.role.name as RoleName),

@@ -45,6 +45,10 @@ import type {
   PublicPortfolioData,
   QueuedSubmissionData,
   RatingHistoryEntry,
+  RegisterStartRequest,
+  RegisterStartResponse,
+  ResendEmailOtpRequest,
+  ResendEmailOtpResponse,
   RoleName,
   SkillMatrixRow,
   StreakStatusData,
@@ -60,6 +64,7 @@ import type {
   TopicAnalyticsItem,
   UserProfile,
   UserStats,
+  VerifyEmailOtpRequest,
 } from '@codearena/shared-types';
 
 export interface ApiClientConfig {
@@ -136,8 +141,23 @@ export function createApiClient(config: ApiClientConfig) {
     request,
     health: () => request<HealthStatus>('/api/v1/health'),
     auth: {
-      register: (input: { email: string; password: string; name: string; role?: RoleName }) =>
-        request<AuthResult>('/api/v1/auth/register', {
+      startRegister: (input: RegisterStartRequest) =>
+        request<RegisterStartResponse>('/api/v1/auth/start-register', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }),
+      verifyOtp: (input: VerifyEmailOtpRequest) =>
+        request<AuthResult>('/api/v1/auth/verify-otp', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }),
+      resendOtp: (input: ResendEmailOtpRequest) =>
+        request<ResendEmailOtpResponse>('/api/v1/auth/resend-otp', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }),
+      register: (input: RegisterStartRequest) =>
+        request<RegisterStartResponse>('/api/v1/auth/register', {
           method: 'POST',
           body: JSON.stringify(input),
         }),

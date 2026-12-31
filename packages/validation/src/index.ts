@@ -334,14 +334,80 @@ export const submissionListQuerySchema = paginationQuerySchema.extend({
   problemId: z.string().uuid().optional(),
 });
 
+export const GMAIL_EMAIL_REGEX = /^[a-z0-9._%+-]+@gmail\.com$/;
+export const EMAIL_OTP_REGEX = /^\d{6}$/;
+
+export function canonicalizeEmail(email: string): string {
+  const normalized = email.trim().toLowerCase();
+  const atIndex = normalized.lastIndexOf('@');
+  if (atIndex === -1) return normalized;
+
+  const localPart = normalized.slice(0, atIndex);
+  const domain = normalized.slice(atIndex + 1);
+  if (domain !== 'gmail.com') {
+    return normalized;
+  }
+
+  const plusIndex = localPart.indexOf('+');
+  const baseLocal = (plusIndex === -1 ? localPart : localPart.slice(0, plusIndex)).replace(
+    /\./g,
+    '',
+  );
+  if (!baseLocal) {
+    return normalized;
+  }
+
+  return `${baseLocal}@gmail.com`;
+}
+
+export function maskEmail(email: string): string {
+  const normalized = email.trim().toLowerCase();
+  const atIndex = normalized.indexOf('@');
+  if (atIndex <= 0) return '***@gmail.com';
+
+  const local = normalized.slice(0, atIndex);
+  const domain = normalized.slice(atIndex + 1);
+  if (local.length <= 2) {
+    return `${local[0]}***@${domain}`;
+  }
+  return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
+}
+
+export const gmailEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(255)
+  .email('Please enter a valid email address')
+  .regex(GMAIL_EMAIL_REGEX, 'Only @gmail.com addresses are allowed');
+
+export const strongPasswordSchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(128, 'Password must be at most 128 characters')
+  .regex(/[a-z]/, 'Password must include at least one lowercase letter')
+  .regex(/[A-Z]/, 'Password must include at least one uppercase letter')
+  .regex(/[0-9]/, 'Password must include at least one number');
+
 export const registerSchema = z.object({
-  email: z.string().trim().email().max(255).toLowerCase(),
-  password: z.string().min(8).max(128),
+  email: gmailEmailSchema,
+  password: strongPasswordSchema,
   name: z.string().trim().min(2).max(100),
   role: z
     .enum([RoleName.STUDENT, RoleName.TEACHER, RoleName.DEVELOPER])
     .optional()
     .default(RoleName.STUDENT),
+});
+
+export const registerStartSchema = registerSchema;
+
+export const verifyEmailOtpSchema = z.object({
+  email: gmailEmailSchema,
+  otp: z.string().trim().regex(EMAIL_OTP_REGEX, 'Enter the 6-digit numeric verification code'),
+});
+
+export const resendEmailOtpSchema = z.object({
+  email: gmailEmailSchema,
 });
 
 export const loginSchema = z.object({
@@ -433,6 +499,9 @@ export const webViewToNativeMessageSchema = z.discriminatedUnion('type', [
 
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type RegisterFormValues = z.input<typeof registerSchema>;
+export type RegisterStartInput = z.infer<typeof registerStartSchema>;
+export type VerifyEmailOtpInput = z.infer<typeof verifyEmailOtpSchema>;
+export type ResendEmailOtpInput = z.infer<typeof resendEmailOtpSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RefreshTokenInput = z.infer<typeof refreshTokenSchema>;
 export type LogoutInput = z.infer<typeof logoutSchema>;

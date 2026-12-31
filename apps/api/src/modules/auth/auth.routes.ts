@@ -10,8 +10,11 @@ import {
   logoutSchema,
   refreshTokenSchema,
   registerSchema,
+  registerStartSchema,
+  resendEmailOtpSchema,
   resetPasswordSchema,
   ssoLoginSchema,
+  verifyEmailOtpSchema,
 } from './auth.schema.js';
 
 export const authRouter: Router = Router();
@@ -21,6 +24,24 @@ const authRateLimiter = createRateLimiter({
   maxRequests: 30,
 });
 
+authRouter.post(
+  '/start-register',
+  authRateLimiter,
+  validateBody(registerStartSchema),
+  authController.startRegister,
+);
+authRouter.post(
+  '/verify-otp',
+  authRateLimiter,
+  validateBody(verifyEmailOtpSchema),
+  authController.verifyOtp,
+);
+authRouter.post(
+  '/resend-otp',
+  authRateLimiter,
+  validateBody(resendEmailOtpSchema),
+  authController.resendOtp,
+);
 authRouter.post('/register', authRateLimiter, validateBody(registerSchema), authController.register);
 authRouter.post('/login', authRateLimiter, validateBody(loginSchema), authController.login);
 authRouter.post('/google', authRateLimiter, validateBody(googleAuthSchema), authController.google);

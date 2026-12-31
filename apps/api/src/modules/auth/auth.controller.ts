@@ -3,10 +3,37 @@ import { sendSuccess } from '../../shared/response.js';
 import { authService } from './auth.service.js';
 
 export const authController = {
+  async startRegister(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await authService.startRegister(req.body, req.ip || 'unknown');
+      return sendSuccess(res, 200, 'Verification code sent to your Gmail address', result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async register(req: Request, res: Response, next: NextFunction) {
     try {
-      const result = await authService.register(req.body);
-      return sendSuccess(res, 201, 'Registration successful', result);
+      const result = await authService.startRegister(req.body, req.ip || 'unknown');
+      return sendSuccess(res, 200, 'Verification code sent to your Gmail address', result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async verifyOtp(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await authService.verifyEmailOtp(req.body);
+      return sendSuccess(res, 201, 'Email verified and account created', result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async resendOtp(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await authService.resendEmailOtp(req.body, req.ip || 'unknown');
+      return sendSuccess(res, 200, 'A new verification code has been sent', result);
     } catch (err) {
       next(err);
     }

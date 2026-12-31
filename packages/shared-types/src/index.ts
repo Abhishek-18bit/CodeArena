@@ -117,6 +117,7 @@ export interface UserProfile {
   avatarUrl: string | null;
   rating?: number;
   maxRating?: number;
+  emailVerified?: boolean;
   emailVerifiedAt: string | null;
   createdAt: string;
   roles: RoleName[];
@@ -129,6 +130,39 @@ export interface AuthTokens {
 
 export interface AuthResult extends AuthTokens {
   user: UserProfile;
+}
+
+export interface RegisterStartRequest {
+  email: string;
+  password: string;
+  name: string;
+  role?: RoleName;
+}
+
+export interface RegisterStartResponse {
+  email: string;
+  maskedEmail: string;
+  expiresInSeconds: number;
+  resendCooldownSeconds: number;
+  requiresOtpVerification: true;
+  emailVerified: false;
+}
+
+export interface VerifyEmailOtpRequest {
+  email: string;
+  otp: string;
+}
+
+export interface ResendEmailOtpRequest {
+  email: string;
+}
+
+export interface ResendEmailOtpResponse {
+  email: string;
+  maskedEmail: string;
+  expiresInSeconds: number;
+  resendCooldownSeconds: number;
+  requiresOtpVerification: true;
 }
 
 export interface UserStats {

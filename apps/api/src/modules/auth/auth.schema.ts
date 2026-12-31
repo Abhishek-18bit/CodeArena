@@ -1,5 +1,8 @@
 export {
   registerSchema,
+  registerStartSchema,
+  verifyEmailOtpSchema,
+  resendEmailOtpSchema,
   loginSchema,
   googleAuthSchema,
   ssoLoginSchema,
@@ -8,6 +11,9 @@ export {
   forgotPasswordSchema,
   resetPasswordSchema,
   type RegisterInput,
+  type RegisterStartInput,
+  type VerifyEmailOtpInput,
+  type ResendEmailOtpInput,
   type LoginInput,
   type GoogleAuthInput,
   type SsoLoginInput,

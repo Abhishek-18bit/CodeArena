@@ -65,6 +65,7 @@ enum AttemptStatus {
 model User {
   id              String    @id @default(uuid()) @db.Uuid
   email           String    @unique
+  canonicalEmail  String    @unique @map("canonical_email")
   passwordHash    String    @map("password_hash")
   name            String
   bio             String?
@@ -73,6 +74,7 @@ model User {
   maxRating       Int       @default(1200) @map("max_rating")
   xp              Int       @default(0)
   streakFreezes   Int       @default(2) @map("streak_freezes")
+  emailVerified   Boolean   @default(false) @map("email_verified")
   emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
@@ -80,6 +82,7 @@ model User {
   userRoles           UserRole[]
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
+  emailVerificationOtps EmailVerificationOtp[]
   problemBookmarks    ProblemBookmark[]
   submissions         Submission[]
   notifications       Notification[]
@@ -105,6 +108,25 @@ model User {
   interviewsHosted    InterviewRoom[]      @relation("InterviewHost")
 
   @@map("users")
+}
+
+model EmailVerificationOtp {
+  id         String    @id @default(uuid()) @db.Uuid
+  email      String
+  userId     String    @map("user_id") @db.Uuid
+  otpHash    String    @map("otp_hash")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz
+  attempts   Int       @default(0)
+  lastSentAt DateTime  @default(now()) @map("last_sent_at") @db.Timestamptz
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email])
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("email_verification_otps")
 }
 
 model Role {

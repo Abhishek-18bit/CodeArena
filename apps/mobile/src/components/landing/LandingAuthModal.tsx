@@ -1,8 +1,10 @@
 import { ApiClientError } from '@codearena/api-client';
 import { RoleName } from '@codearena/shared-types';
 import {
+  EMAIL_OTP_REGEX,
   loginSchema,
-  registerSchema,
+  maskEmail,
+  registerStartSchema,
   type LoginInput,
   type RegisterFormValues,
 } from '@codearena/validation';
@@ -46,7 +48,16 @@ export function LandingAuthModal({
   const setSession = useAuthStore((s) => s.setSession);
   const [rendered, setRendered] = useState(visible);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [showPass, setShowPass] = useState(false);
+  const [otpStep, setOtpStep] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState('');
+  const [maskedPendingEmail, setMaskedPendingEmail] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpSubmitting, setOtpSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   const reducedMotion =
     Platform.OS === 'web' &&
@@ -63,14 +74,23 @@ export function LandingAuthModal({
   });
 
   const registerForm = useForm<RegisterFormValues>({
-    resolver: zodResolver(registerSchema),
+    resolver: zodResolver(registerStartSchema),
     defaultValues: { name: '', email: '', password: '', role: RoleName.STUDENT },
   });
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   useEffect(() => {
     if (visible) {
       setRendered(true);
       setServerError(null);
+      setInfoNotice(null);
       if (reducedMotion) {
         overlayAnim.setValue(1);
         return;
@@ -82,6 +102,11 @@ export function LandingAuthModal({
         useNativeDriver: false,
       }).start();
     } else if (rendered) {
+      setOtpStep(false);
+      setOtpCode('');
+      setOtpError(null);
+      setInfoNotice(null);
+      setResendCooldown(0);
       if (reducedMotion) {
         overlayAnim.setValue(0);
         setRendered(false);
@@ -100,6 +125,8 @@ export function LandingAuthModal({
 
   useEffect(() => {
     setServerError(null);
+    setInfoNotice(null);
+    setOtpError(null);
     if (reducedMotion) {
       tabAnim.setValue(activeTab === 'register' ? 1 : 0);
       return;
@@ -150,15 +177,77 @@ export function LandingAuthModal({
 
   async function submitRegister(values: RegisterFormValues) {
     setServerError(null);
+    setInfoNotice(null);
+    setOtpError(null);
     try {
-      const parsed = registerSchema.parse(values);
-      const response = await apiClient.auth.register(parsed);
-      await setSession(response.data);
-      onClose();
+      const parsed = registerStartSchema.parse(values);
+      const response = await apiClient.auth.startRegister(parsed);
+      setPendingEmail(response.data.email);
+      setMaskedPendingEmail(response.data.maskedEmail || maskEmail(response.data.email));
+      setResendCooldown(response.data.resendCooldownSeconds ?? 60);
+      setOtpCode('');
+      setOtpStep(true);
+      setInfoNotice('A 6-digit verification code has been sent to your Gmail.');
     } catch (err) {
       if (err instanceof ApiClientError) setServerError(err.message);
       else setServerError('Unable to reach server. Please try again.');
     }
+  }
+
+  async function submitVerifyOtp() {
+    setServerError(null);
+    setInfoNotice(null);
+    setOtpError(null);
+
+    const trimmedOtp = otpCode.trim();
+    if (!EMAIL_OTP_REGEX.test(trimmedOtp)) {
+      setOtpError('Enter the 6-digit numeric verification code');
+      return;
+    }
+
+    setOtpSubmitting(true);
+    try {
+      const response = await apiClient.auth.verifyOtp({
+        email: pendingEmail,
+        otp: trimmedOtp,
+      });
+      await setSession(response.data);
+      setOtpStep(false);
+      setOtpCode('');
+      onClose();
+    } catch (err) {
+      if (err instanceof ApiClientError) setServerError(err.message);
+      else setServerError('Unable to reach server. Please try again.');
+    } finally {
+      setOtpSubmitting(false);
+    }
+  }
+
+  async function handleResendOtp() {
+    if (resendCooldown > 0 || resending || !pendingEmail) return;
+    setServerError(null);
+    setInfoNotice(null);
+    setOtpError(null);
+    setResending(true);
+    try {
+      const response = await apiClient.auth.resendOtp({ email: pendingEmail });
+      setResendCooldown(response.data.resendCooldownSeconds ?? 60);
+      setOtpCode('');
+      setInfoNotice('A new 6-digit code has been sent to your Gmail.');
+    } catch (err) {
+      if (err instanceof ApiClientError) setServerError(err.message);
+      else setServerError('Unable to reach server. Please try again.');
+    } finally {
+      setResending(false);
+    }
+  }
+
+  function handleBackToDetails() {
+    setOtpStep(false);
+    setOtpCode('');
+    setOtpError(null);
+    setServerError(null);
+    setInfoNotice(null);
   }
 
   if (!rendered) return null;
@@ -249,18 +338,30 @@ export function LandingAuthModal({
 
             <View style={styles.copyBlock}>
               <Text style={styles.cardTitle}>
-                {activeTab === 'login' ? 'Welcome Back' : 'Create Account'}
+                {activeTab === 'login'
+                  ? 'Welcome Back'
+                  : otpStep
+                    ? 'Verify Your Gmail'
+                    : 'Create Account'}
               </Text>
               <Text style={styles.cardSub}>
                 {activeTab === 'login'
                   ? 'Sign in to continue solving, competing, and tracking your ELO'
-                  : 'Join as a Student or Teacher in one unified coding workspace'}
+                  : otpStep
+                    ? `Enter the 6-digit code sent to ${maskedPendingEmail || maskEmail(pendingEmail)}`
+                    : 'Join as a Student or Teacher with your @gmail.com address'}
               </Text>
             </View>
 
             {serverError ? (
               <View style={styles.errorBanner}>
                 <Text style={styles.serverError}>{serverError}</Text>
+              </View>
+            ) : null}
+
+            {infoNotice ? (
+              <View style={styles.infoBanner}>
+                <Text style={styles.infoNotice}>{infoNotice}</Text>
               </View>
             ) : null}
 
@@ -364,6 +465,95 @@ export function LandingAuthModal({
                   )}
                 </Pressable>
               </Animated.View>
+            ) : otpStep ? (
+              <Animated.View style={[styles.formStack, { opacity: regCrossOpacity }]}>
+                <View style={styles.otpHintCard}>
+                  <Icon name="mail" size={16} color={colors.textSecondary} />
+                  <View style={styles.otpHintCopy}>
+                    <Text style={styles.otpHintTitle}>
+                      {maskedPendingEmail || maskEmail(pendingEmail)}
+                    </Text>
+                    <Text style={styles.otpHintMeta}>
+                      Code expires in 10 minutes · Max 5 attempts
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>6-DIGIT VERIFICATION CODE</Text>
+                  <View style={[styles.inputShell, otpError && styles.inputShellError]}>
+                    <Icon name="lock" size={16} color={colors.textMuted} />
+                    <TextInput
+                      placeholder="123456"
+                      placeholderTextColor={colors.textMuted}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      autoComplete="one-time-code"
+                      textContentType="oneTimeCode"
+                      value={otpCode}
+                      onChangeText={(text) => {
+                        setOtpCode(text.replace(/\D/g, '').slice(0, 6));
+                        if (otpError) setOtpError(null);
+                      }}
+                      style={[styles.textInput, styles.otpInput]}
+                    />
+                  </View>
+                  {otpError ? <Text style={styles.fieldError}>{otpError}</Text> : null}
+                </View>
+
+                <Pressable
+                  onPress={submitVerifyOtp}
+                  disabled={otpSubmitting}
+                  accessibilityRole="button"
+                  accessibilityLabel="Verify and create account"
+                  style={({ pressed }) => [
+                    styles.chromeSubmitBtn,
+                    pressed && styles.chromeSubmitPressed,
+                    otpSubmitting && styles.chromeSubmitDisabled,
+                  ]}
+                >
+                  {otpSubmitting ? (
+                    <ActivityIndicator color="#09090B" />
+                  ) : (
+                    <>
+                      <Text style={styles.chromeSubmitText}>Verify & Create Account</Text>
+                      <Icon name="chevronRight" size={16} color="#09090B" />
+                    </>
+                  )}
+                </Pressable>
+
+                <View style={styles.otpActionsRow}>
+                  <Pressable
+                    onPress={handleResendOtp}
+                    disabled={resendCooldown > 0 || resending}
+                    accessibilityRole="button"
+                    accessibilityLabel="Resend OTP"
+                    style={({ pressed }) => [
+                      styles.secondaryLinkBtn,
+                      (resendCooldown > 0 || resending) && styles.secondaryLinkDisabled,
+                      pressed && styles.chromeSubmitPressed,
+                    ]}
+                  >
+                    <Text style={styles.secondaryLinkText}>
+                      {resending
+                        ? 'Sending...'
+                        : resendCooldown > 0
+                          ? `Resend OTP in ${resendCooldown}s`
+                          : 'Resend OTP'}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handleBackToDetails}
+                    accessibilityRole="button"
+                    accessibilityLabel="Use a different Gmail"
+                    style={styles.secondaryLinkBtn}
+                  >
+                    <Icon name="chevronLeft" size={13} color={colors.textSecondary} />
+                    <Text style={styles.secondaryLinkMuted}>Change Gmail</Text>
+                  </Pressable>
+                </View>
+              </Animated.View>
             ) : (
               <Animated.View style={[styles.formStack, { opacity: regCrossOpacity }]}>
                 <Controller
@@ -437,7 +627,7 @@ export function LandingAuthModal({
                   name="email"
                   render={({ field: { onChange, onBlur, value } }) => (
                     <View style={styles.fieldGroup}>
-                      <Text style={styles.fieldLabel}>EMAIL</Text>
+                      <Text style={styles.fieldLabel}>GMAIL ADDRESS</Text>
                       <View
                         style={[
                           styles.inputShell,
@@ -446,7 +636,7 @@ export function LandingAuthModal({
                       >
                         <Icon name="mail" size={16} color={colors.textMuted} />
                         <TextInput
-                          placeholder="you@example.com"
+                          placeholder="you@gmail.com"
                           placeholderTextColor={colors.textMuted}
                           autoCapitalize="none"
                           keyboardType="email-address"
@@ -460,7 +650,9 @@ export function LandingAuthModal({
                         <Text style={styles.fieldError}>
                           {registerForm.formState.errors.email.message}
                         </Text>
-                      ) : null}
+                      ) : (
+                        <Text style={styles.fieldHelper}>Only @gmail.com addresses are allowed</Text>
+                      )}
                     </View>
                   )}
                 />
@@ -479,7 +671,7 @@ export function LandingAuthModal({
                       >
                         <Icon name="lock" size={16} color={colors.textMuted} />
                         <TextInput
-                          placeholder="Minimum 8 characters"
+                          placeholder="8+ chars, A-Z, a-z, 0-9"
                           placeholderTextColor={colors.textMuted}
                           secureTextEntry={!showPass}
                           value={value}
@@ -513,7 +705,7 @@ export function LandingAuthModal({
                   onPress={registerForm.handleSubmit(submitRegister)}
                   disabled={registerForm.formState.isSubmitting}
                   accessibilityRole="button"
-                  accessibilityLabel="Create Account"
+                  accessibilityLabel="Send Verification Code"
                   style={({ pressed }) => [
                     styles.chromeSubmitBtn,
                     pressed && styles.chromeSubmitPressed,
@@ -524,7 +716,7 @@ export function LandingAuthModal({
                     <ActivityIndicator color="#09090B" />
                   ) : (
                     <>
-                      <Text style={styles.chromeSubmitText}>Create Account</Text>
+                      <Text style={styles.chromeSubmitText}>Send Verification Code</Text>
                       <Icon name="chevronRight" size={16} color="#09090B" />
                     </>
                   )}
@@ -752,6 +944,79 @@ const styles = StyleSheet.create({
   fieldError: {
     color: '#FCA5A5',
     fontSize: 11.5,
+  },
+  fieldHelper: {
+    color: colors.textMuted,
+    fontSize: 11,
+  },
+  infoBanner: {
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.34)',
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  infoNotice: {
+    color: '#A7F3D0',
+    fontSize: 12.5,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  otpHintCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: 'rgba(27, 27, 31, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  otpHintCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  otpHintTitle: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  otpHintMeta: {
+    color: colors.textMuted,
+    fontSize: 11.5,
+  },
+  otpInput: {
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: 6,
+  },
+  otpActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2,
+  },
+  secondaryLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 4,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  secondaryLinkDisabled: {
+    opacity: 0.5,
+  },
+  secondaryLinkText: {
+    color: colors.text,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  secondaryLinkMuted: {
+    color: colors.textSecondary,
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   chromeSubmitBtn: {
     height: 44,

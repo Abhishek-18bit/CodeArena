@@ -30,13 +30,19 @@ export function authenticate(req: Request, _res: Response, next: NextFunction): 
 
   try {
     const payload = verifyAccessToken(token);
+    if (payload.emailVerified === false) {
+      throw new AppError(403, 'FORBIDDEN', 'Email verification required');
+    }
     req.user = {
       userId: payload.sub,
       email: payload.email,
       roles: payload.roles,
     };
     next();
-  } catch {
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
     throw new AppError(401, 'UNAUTHORIZED', 'Invalid or expired access token');
   }
 }
@@ -56,6 +62,10 @@ export function optionalAuthenticate(req: Request, _res: Response, next: NextFun
 
   try {
     const payload = verifyAccessToken(token);
+    if (payload.emailVerified === false) {
+      next();
+      return;
+    }
     req.user = {
       userId: payload.sub,
       email: payload.email,
