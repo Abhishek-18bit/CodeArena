@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SectorNodeMark } from '../ui/SectorNodeMark';
 
-declare const process: { env?: Record<string, string | undefined> } | undefined;
+declare const process: { env: Record<string, string | undefined> };
 
-const API_BASE_URL = (process?.env?.EXPO_PUBLIC_API_URL ?? 'http://localhost:5000').replace(/\/$/, '');
+const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:5000').replace(/\/$/, '');
 const GITHUB_URL = 'https://github.com/Abhishek-18bit';
 const LEETCODE_URL = 'https://leetcode.com/u/Abhishek_126/';
 const CONTACT_EMAIL = 'abhishek1312v@gmail.com';

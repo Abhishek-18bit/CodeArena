@@ -21,8 +21,8 @@ import { apiClient } from '../../src/lib/api';
 import { useAuthStore } from '../../src/stores/auth.store';
 import { colors, spacing } from '../../src/theme/tokens';
 
-declare const process: { env?: Record<string, string | undefined> } | undefined;
-const API_BASE_URL = (process?.env?.EXPO_PUBLIC_API_URL ?? 'http://localhost:5000').replace(
+declare const process: { env: Record<string, string | undefined> };
+const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:5000').replace(
   /\/$/,
   '',
 );

@@ -1,9 +1,9 @@
 import { createApiClient } from '@codearena/api-client';
 import { useAuthStore } from '../stores/auth.store';
 
-declare const process: { env?: Record<string, string | undefined> } | undefined;
+declare const process: { env: Record<string, string | undefined> };
 
-const API_BASE_URL = process?.env?.EXPO_PUBLIC_API_URL ?? 'http://localhost:5000';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:5000';
 
 let refreshPromise: Promise<string | null> | null = null;
 

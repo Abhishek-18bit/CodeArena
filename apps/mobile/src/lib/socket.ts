@@ -1,9 +1,9 @@
 import { io, type Socket } from 'socket.io-client';
 import { useAuthStore } from '../stores/auth.store';
 
-declare const process: { env?: Record<string, string | undefined> } | undefined;
+declare const process: { env: Record<string, string | undefined> };
 
-const API_BASE_URL = process?.env?.EXPO_PUBLIC_API_URL ?? 'http://localhost:5000';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:5000';
 
 let socketInstance: Socket | null = null;
 
