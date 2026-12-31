@@ -20,6 +20,7 @@ import {
   verifyEmailOtpHash,
   verifyPassword,
 } from '../../shared/crypto.js';
+import { sendDirectTransactionalEmail } from '../../shared/email.js';
 import { AppError } from '../../shared/errors.js';
 import { recordAuditLog } from '../audit/audit.service.js';
 import { authRepository } from './auth.repository.js';
@@ -185,6 +186,8 @@ async function issueAndQueueEmailOtp(user: { id: string; email: string }): Promi
   const otpHash = hashEmailOtp(user.id, otp);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + OTP_EXPIRY_SECONDS * 1000);
+  const subject = 'Your CodeArena Verification Code';
+  const body = `Your 6-digit CodeArena verification code is: ${otp}\n\nThis code expires in ${OTP_EXPIRY_MINUTES} minutes. If you did not request this, you can safely ignore this email.`;
 
   await authRepository.invalidateActiveOtpsForUser(user.id);
   await authRepository.createEmailVerificationOtp({
@@ -195,14 +198,36 @@ async function issueAndQueueEmailOtp(user: { id: string; email: string }): Promi
     lastSentAt: now,
   });
 
+  // Prefer direct HTTPS delivery (port 443) when Brevo/Resend is configured on API
+  // so OTP codes arrive immediately even if free-tier workers are asleep.
+  let sentDirectly = false;
+  try {
+    sentDirectly = await sendDirectTransactionalEmail({
+      to: user.email,
+      subject,
+      body,
+    });
+  } catch (err) {
+    console.error('[auth:otp-email]', err instanceof Error ? err.message : 'Direct email failed');
+    throw new AppError(
+      503,
+      'INTERNAL_ERROR',
+      'Unable to send verification email right now. Please try again in a moment.',
+    );
+  }
+
+  if (sentDirectly) {
+    return;
+  }
+
   await notificationQueue.add(
     'send-email-otp',
     {
       userId: user.id,
       channel: 'EMAIL',
       type: 'EMAIL_VERIFICATION_OTP',
-      title: 'Your CodeArena Verification Code',
-      body: `Your 6-digit CodeArena verification code is: ${otp}\n\nThis code expires in ${OTP_EXPIRY_MINUTES} minutes. If you did not request this, you can safely ignore this email.`,
+      title: subject,
+      body,
     },
     {
       removeOnComplete: true,

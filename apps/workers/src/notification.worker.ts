@@ -79,7 +79,11 @@ async function sendEmailIfConfigured(toUserId: string, subject: string, body: st
       }),
     });
     if (!res.ok) {
-      throw new Error(`Brevo email delivery failed with status ${res.status}`);
+      const text = await res.text().catch(() => '');
+      const safeDetail = text.replace(/\s+/g, ' ').trim().slice(0, 180);
+      throw new Error(
+        `Brevo email delivery failed with status ${res.status}${safeDetail ? `: ${safeDetail}` : ''}`,
+      );
     }
     return;
   }
@@ -102,7 +106,11 @@ async function sendEmailIfConfigured(toUserId: string, subject: string, body: st
       }),
     });
     if (!res.ok) {
-      throw new Error(`Resend email delivery failed with status ${res.status}`);
+      const text = await res.text().catch(() => '');
+      const safeDetail = text.replace(/\s+/g, ' ').trim().slice(0, 180);
+      throw new Error(
+        `Resend email delivery failed with status ${res.status}${safeDetail ? `: ${safeDetail}` : ''}`,
+      );
     }
     return;
   }

@@ -4,6 +4,7 @@ import { RoleName } from '@codearena/shared-types';
 import { canonicalizeEmail } from '@codearena/validation';
 import { createApp } from '../../../app.js';
 import { prisma } from '../../../config/database.js';
+import { env } from '../../../config/environment.js';
 import { authorize } from '../../../middleware/authorize.js';
 import { notificationQueue } from '../../../queues/notification.queue.js';
 import { hashEmailOtp, hashPassword, hashToken, signAccessToken } from '../../../shared/crypto.js';
@@ -233,6 +234,45 @@ describe('Auth API, Gmail OTP & RBAC', () => {
     const storedCall = vi.mocked(authRepository.createRefreshToken).mock.calls[0]?.[0];
     expect(storedCall?.tokenHash).toBe(hashToken(verifyRes.body.data.refreshToken));
     expect(storedCall?.tokenHash).not.toBe(verifyRes.body.data.refreshToken);
+  });
+
+  it('sends OTP directly via Brevo HTTPS when configured on API without double-queuing', async () => {
+    const prevKey = env.BREVO_API_KEY;
+    const prevFrom = env.EMAIL_FROM;
+    env.BREVO_API_KEY = 'xkeysib-test-only';
+    env.EMAIL_FROM = 'CodeArena <sender@gmail.com>';
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue({ ok: true, status: 201, text: async () => '{}' } as Response);
+
+    try {
+      vi.mocked(authRepository.findUserByCanonicalEmail).mockResolvedValue(null);
+      vi.mocked(authRepository.findUserByEmail).mockResolvedValue(null);
+      vi.mocked(authRepository.createUserWithRole).mockResolvedValue(
+        makeUser({ email: 'direct@gmail.com', canonicalEmail: 'direct@gmail.com' }) as never,
+      );
+
+      const res = await request(app).post('/api/v1/auth/start-register').send({
+        email: 'direct@gmail.com',
+        password: 'StrongPassword123!',
+        name: 'Direct User',
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.requiresOtpVerification).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe('https://api.brevo.com/v3/smtp/email');
+      expect(notificationQueue.add).not.toHaveBeenCalled();
+
+      const bodyJson = JSON.parse(String((fetchSpy.mock.calls[0]?.[1] as RequestInit).body));
+      const otpMatch = String(bodyJson.textContent).match(/(\d{6})/);
+      expect(otpMatch?.[1]).toMatch(/^\d{6}$/);
+      expect(JSON.stringify(res.body)).not.toContain(otpMatch![1]!);
+    } finally {
+      fetchSpy.mockRestore();
+      env.BREVO_API_KEY = prevKey;
+      env.EMAIL_FROM = prevFrom;
+    }
   });
 
   it('invalidates OTP after 5 failed attempts', async () => {

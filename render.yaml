@@ -28,6 +28,12 @@ services:
         sync: false
       - key: JUDGE0_API_KEY
         sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
 
   - type: web
     name: codearena-workers
