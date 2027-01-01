@@ -379,7 +379,17 @@ export const classroomsRepository = {
       orderBy: { updatedAt: 'desc' },
       include: {
         author: { select: { name: true } },
+        attachments: {
+          orderBy: { createdAt: 'desc' },
+        },
       },
+    });
+  },
+
+  findNoteById(classroomId: string, noteId: string) {
+    return prisma.classroomNote.findFirst({
+      where: { id: noteId, classroomId },
+      select: { id: true, title: true, classroomId: true },
     });
   },
 
@@ -392,7 +402,10 @@ export const classroomsRepository = {
         contentMarkdown: input.contentMarkdown,
         tagIds: input.tagIds,
       },
-      include: { author: { select: { name: true } } },
+      include: {
+        author: { select: { name: true } },
+        attachments: { orderBy: { createdAt: 'desc' } },
+      },
     });
   },
 
@@ -413,7 +426,10 @@ export const classroomsRepository = {
               : {}),
             ...(input.tagIds !== undefined ? { tagIds: input.tagIds } : {}),
           },
-          include: { author: { select: { name: true } } },
+          include: {
+            author: { select: { name: true } },
+            attachments: { orderBy: { createdAt: 'desc' } },
+          },
         });
       });
   },
@@ -421,6 +437,40 @@ export const classroomsRepository = {
   deleteNote(classroomId: string, noteId: string) {
     return prisma.classroomNote.deleteMany({
       where: { id: noteId, classroomId },
+    });
+  },
+
+  findLatestAttachmentVersion(noteId: string, fileName: string) {
+    return prisma.classroomNoteAttachment.findFirst({
+      where: { noteId, fileName },
+      orderBy: { version: 'desc' },
+      select: { version: true },
+    });
+  },
+
+  createNoteAttachment(data: {
+    noteId: string;
+    classroomId: string;
+    uploaderId: string;
+    fileName: string;
+    objectKey: string;
+    mimeType: string;
+    sizeBytes: number;
+    sha256Hash: string | null;
+    version: number;
+  }) {
+    return prisma.classroomNoteAttachment.create({ data });
+  },
+
+  findNoteAttachment(classroomId: string, attachmentId: string) {
+    return prisma.classroomNoteAttachment.findFirst({
+      where: { id: attachmentId, classroomId },
+    });
+  },
+
+  deleteNoteAttachment(classroomId: string, attachmentId: string) {
+    return prisma.classroomNoteAttachment.deleteMany({
+      where: { id: attachmentId, classroomId },
     });
   },
 };

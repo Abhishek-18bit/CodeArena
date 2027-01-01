@@ -11,6 +11,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  NoteAttachmentComposer,
+  NoteAttachmentList,
+  type QueuedNoteFile,
+  uploadQueuedNoteFiles,
+} from '../../src/components/classrooms/NoteAttachmentsPanel';
 import { Badge } from '../../src/components/ui/Badge';
 import { Button } from '../../src/components/ui/Button';
 import { Card } from '../../src/components/ui/Card';
@@ -100,6 +106,9 @@ export default function ClassroomDetailScreen() {
   const [noteTitle, setNoteTitle] = useState('');
   const [noteContent, setNoteContent] = useState('');
   const [noteTags, setNoteTags] = useState('');
+  const [queuedFiles, setQueuedFiles] = useState<QueuedNoteFile[]>([]);
+  const [storageBanner, setStorageBanner] = useState<string | null>(null);
+  const [isUploadingFiles, setIsUploadingFiles] = useState(false);
 
   // Similarity & feedback
   const [similarityResults, setSimilarityResults] = useState<{
@@ -315,31 +324,60 @@ export default function ClassroomDetailScreen() {
   });
 
   const saveNoteMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const tags = noteTags
         .split(',')
         .map((t) => t.trim())
         .filter(Boolean);
-      if (editingNoteId) {
-        return apiClient.classrooms.updateNote(id, editingNoteId, {
-          title: noteTitle.trim(),
-          contentMarkdown: noteContent.trim(),
-          tagIds: tags,
-        });
-      }
-      return apiClient.classrooms.createNote(id, {
-        title: noteTitle.trim(),
-        contentMarkdown: noteContent.trim(),
-        tagIds: tags,
-      });
+      const saved = editingNoteId
+        ? await apiClient.classrooms.updateNote(id, editingNoteId, {
+            title: noteTitle.trim(),
+            contentMarkdown: noteContent.trim(),
+            tagIds: tags,
+          })
+        : await apiClient.classrooms.createNote(id, {
+            title: noteTitle.trim(),
+            contentMarkdown: noteContent.trim(),
+            tagIds: tags,
+          });
+      return { note: saved.data, wasEdit: Boolean(editingNoteId) };
     },
-    onSuccess: () => {
+    onSuccess: async ({ note, wasEdit }) => {
+      setError(null);
+      const pendingUploads = queuedFiles.filter((q) => q.status !== 'done');
+      if (pendingUploads.length > 0) {
+        setIsUploadingFiles(true);
+        const result = await uploadQueuedNoteFiles(id, note.id, pendingUploads, (localId, patch) => {
+          setQueuedFiles((prev) =>
+            prev.map((item) => (item.localId === localId ? { ...item, ...patch } : item)),
+          );
+        });
+        setIsUploadingFiles(false);
+
+        if (result.unconfigured) {
+          setStorageBanner(
+            'Cloud file storage (S3/R2) is not configured yet on the server. Your note was saved without attachments.',
+          );
+        }
+
+        if (result.failed.length > 0) {
+          setEditingNoteId(note.id);
+          setQueuedFiles(result.failed);
+          setNotice(
+            `${wasEdit ? 'Class note updated' : 'Class note published'} (${result.uploaded} uploaded, ${result.failed.length} failed — retry below).`,
+          );
+          invalidateClassroom();
+          return;
+        }
+      }
+
       setEditingNoteId(null);
       setNoteTitle('');
       setNoteContent('');
       setNoteTags('');
-      setError(null);
-      setNotice(editingNoteId ? 'Class note updated' : 'Class note published');
+      setQueuedFiles([]);
+      setStorageBanner(null);
+      setNotice(wasEdit ? 'Class note updated' : 'Class note published');
       invalidateClassroom();
     },
     onError: (err) => {
@@ -408,6 +446,8 @@ export default function ClassroomDetailScreen() {
     setNoteTitle(note.title);
     setNoteContent(note.contentMarkdown);
     setNoteTags(note.tagIds.join(', '));
+    setQueuedFiles([]);
+    setStorageBanner(null);
   }
 
   const problems = problemsRes?.data.items ?? [];
@@ -900,22 +940,43 @@ export default function ClassroomDetailScreen() {
                         value={noteTags}
                         onChangeText={setNoteTags}
                       />
+                      <NoteAttachmentComposer
+                        queuedFiles={queuedFiles}
+                        disabled={saveNoteMutation.isPending || isUploadingFiles}
+                        storageBanner={storageBanner}
+                        onAddFiles={(added) => setQueuedFiles((prev) => [...prev, ...added])}
+                        onRemoveFile={(localId) =>
+                          setQueuedFiles((prev) => prev.filter((item) => item.localId !== localId))
+                        }
+                        onValidationError={(msg) => {
+                          if (msg) setError(msg);
+                        }}
+                      />
                       <View style={styles.rowActions}>
                         <Button
-                          label={editingNoteId ? 'Save Changes' : 'Publish Note'}
+                          label={
+                            isUploadingFiles
+                              ? 'Uploading files...'
+                              : editingNoteId
+                                ? 'Save Changes'
+                                : 'Publish Note'
+                          }
                           onPress={() => saveNoteMutation.mutate()}
-                          loading={saveNoteMutation.isPending}
+                          loading={saveNoteMutation.isPending || isUploadingFiles}
                           disabled={noteTitle.trim().length < 2 || noteContent.trim().length < 1}
                         />
                         {editingNoteId ? (
                           <Button
                             label="Cancel"
                             variant="secondary"
+                            disabled={isUploadingFiles}
                             onPress={() => {
                               setEditingNoteId(null);
                               setNoteTitle('');
                               setNoteContent('');
                               setNoteTags('');
+                              setQueuedFiles([]);
+                              setStorageBanner(null);
                             }}
                           />
                         ) : null}
@@ -955,6 +1016,14 @@ export default function ClassroomDetailScreen() {
                           </View>
                         ) : null}
                         <MarkdownText content={n.contentMarkdown} />
+                        <NoteAttachmentList
+                          classroomId={id}
+                          attachments={n.attachments ?? []}
+                          isOwner={isOwner}
+                          onChanged={invalidateClassroom}
+                          onNotice={setNotice}
+                          onError={setError}
+                        />
                       </Card>
                     ))
                   )}

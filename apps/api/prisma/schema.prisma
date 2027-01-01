@@ -108,6 +108,7 @@ model User {
   classroomReviews       ClassroomMember[]       @relation("ClassroomMemberReviewer")
   classroomAnnouncements ClassroomAnnouncement[] @relation("ClassroomAnnouncementAuthor")
   classroomNotes         ClassroomNote[]         @relation("ClassroomNoteAuthor")
+  uploadedNoteAttachments ClassroomNoteAttachment[] @relation("NoteAttachmentUploader")
   submissionReviews      SubmissionReview[]
   auditLogs           AuditLog[]
   interviewsHosted    InterviewRoom[]      @relation("InterviewHost")
@@ -772,11 +773,34 @@ model ClassroomNote {
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
-  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
-  author    User      @relation("ClassroomNoteAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  classroom   Classroom                 @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  author      User                      @relation("ClassroomNoteAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  attachments ClassroomNoteAttachment[]
 
   @@index([classroomId, updatedAt])
   @@map("classroom_notes")
+}
+
+model ClassroomNoteAttachment {
+  id          String   @id @default(uuid()) @db.Uuid
+  noteId      String   @map("note_id") @db.Uuid
+  classroomId String   @map("classroom_id") @db.Uuid
+  uploaderId  String   @map("uploader_id") @db.Uuid
+  fileName    String   @map("file_name")
+  objectKey   String   @unique @map("object_key")
+  mimeType    String   @map("mime_type")
+  sizeBytes   Int      @map("size_bytes")
+  sha256Hash  String?  @map("sha256_hash")
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  note     ClassroomNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  uploader User          @relation("NoteAttachmentUploader", fields: [uploaderId], references: [id], onDelete: Cascade)
+
+  @@index([noteId])
+  @@index([classroomId])
+  @@index([sha256Hash])
+  @@map("classroom_note_attachments")
 }
 
 model ClassroomAssignment {

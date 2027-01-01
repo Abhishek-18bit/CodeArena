@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { sendSuccess } from '../../shared/response.js';
 import {
   classroomAnnouncementParamSchema,
+  classroomAttachmentParamSchema,
   classroomIdParamSchema,
   classroomMemberParamSchema,
   classroomNoteParamSchema,
@@ -283,6 +284,67 @@ export const classroomsController = {
         req.user!.roles,
       );
       return sendSuccess(res, 200, 'Class note deleted', result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async requestNoteUploadUrl(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { id } = classroomIdParamSchema.parse(req.params);
+      const result = await classroomsService.requestNoteUploadUrl(
+        id,
+        req.user!.userId,
+        req.body,
+        req.user!.roles,
+      );
+      return sendSuccess(res, 200, 'Upload URL generated', result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async finalizeNoteAttachment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { id, noteId } = classroomNoteParamSchema.parse(req.params);
+      const result = await classroomsService.finalizeNoteAttachment(
+        id,
+        noteId,
+        req.user!.userId,
+        req.body,
+        req.user!.roles,
+      );
+      return sendSuccess(res, 201, 'Attachment saved', result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getNoteAttachmentDownloadUrl(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { id, attachmentId } = classroomAttachmentParamSchema.parse(req.params);
+      const result = await classroomsService.getNoteAttachmentDownloadUrl(
+        id,
+        attachmentId,
+        req.user!.userId,
+        req.user!.roles,
+      );
+      return sendSuccess(res, 200, 'Download URL generated', result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async deleteNoteAttachment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { id, attachmentId } = classroomAttachmentParamSchema.parse(req.params);
+      const result = await classroomsService.deleteNoteAttachment(
+        id,
+        attachmentId,
+        req.user!.userId,
+        req.user!.roles,
+      );
+      return sendSuccess(res, 200, 'Attachment deleted', result);
     } catch (err) {
       next(err);
     }

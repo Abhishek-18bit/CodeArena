@@ -32,10 +32,15 @@ import type {
   Difficulty,
   DiscussionItem,
   DuelRoom,
+  FinalizeNoteAttachmentRequest,
   GeneratedTestCase,
   HandleAvailabilityResponse,
   InterviewRoomData,
   Language,
+  NoteAttachment,
+  NoteAttachmentDownloadResponse,
+  NoteUploadUrlRequest,
+  NoteUploadUrlResponse,
   NotificationItem,
   OrganizationSummary,
   OrgWebhookSummary,
@@ -539,6 +544,32 @@ export function createApiClient(config: ApiClientConfig) {
         request<{ deleted: boolean }>(`/api/v1/classrooms/${classroomId}/notes/${noteId}`, {
           method: 'DELETE',
         }),
+      requestNoteUploadUrl: (classroomId: string, input: NoteUploadUrlRequest) =>
+        request<NoteUploadUrlResponse>(`/api/v1/classrooms/${classroomId}/notes/upload-url`, {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }),
+      finalizeNoteAttachment: (
+        classroomId: string,
+        noteId: string,
+        input: FinalizeNoteAttachmentRequest,
+      ) =>
+        request<NoteAttachment>(
+          `/api/v1/classrooms/${classroomId}/notes/${noteId}/attachments`,
+          {
+            method: 'POST',
+            body: JSON.stringify(input),
+          },
+        ),
+      getNoteAttachmentDownloadUrl: (classroomId: string, attachmentId: string) =>
+        request<NoteAttachmentDownloadResponse>(
+          `/api/v1/classrooms/${classroomId}/notes/attachments/${attachmentId}/download`,
+        ),
+      deleteNoteAttachment: (classroomId: string, attachmentId: string) =>
+        request<{ deleted: boolean }>(
+          `/api/v1/classrooms/${classroomId}/notes/attachments/${attachmentId}`,
+          { method: 'DELETE' },
+        ),
     },
     notifications: {
       list: (page = 1, limit = 20) =>

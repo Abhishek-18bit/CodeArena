@@ -9,8 +9,10 @@ import {
   createAssignmentSchema,
   createClassroomNoteSchema,
   createClassroomSchema,
+  finalizeNoteAttachmentSchema,
   joinClassroomSchema,
   pinClassroomAnnouncementSchema,
+  requestNoteUploadUrlSchema,
   reviewClassroomMemberSchema,
   updateClassroomMemberSchema,
   updateClassroomNoteSchema,
@@ -82,6 +84,31 @@ classroomsRouter.delete(
   authenticate,
   teacherOnly,
   classroomsController.deleteAnnouncement,
+);
+classroomsRouter.post(
+  '/:id/notes/upload-url',
+  authenticate,
+  teacherOnly,
+  validateBody(requestNoteUploadUrlSchema),
+  classroomsController.requestNoteUploadUrl,
+);
+classroomsRouter.get(
+  '/:id/notes/attachments/:attachmentId/download',
+  authenticate,
+  classroomsController.getNoteAttachmentDownloadUrl,
+);
+classroomsRouter.delete(
+  '/:id/notes/attachments/:attachmentId',
+  authenticate,
+  teacherOnly,
+  classroomsController.deleteNoteAttachment,
+);
+classroomsRouter.post(
+  '/:id/notes/:noteId/attachments',
+  authenticate,
+  teacherOnly,
+  validateBody(finalizeNoteAttachmentSchema),
+  classroomsController.finalizeNoteAttachment,
 );
 classroomsRouter.get('/:id/notes', authenticate, classroomsController.listNotes);
 classroomsRouter.post(

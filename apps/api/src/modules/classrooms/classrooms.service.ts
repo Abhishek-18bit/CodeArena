@@ -10,10 +10,22 @@ import {
   type ClassroomRosterMember,
   type ClassroomSummary,
   type Difficulty,
+  type NoteAttachment,
+  type NoteAttachmentDownloadResponse,
+  type NoteUploadUrlResponse,
   type PlagiarismMatch,
 } from '@codearena/shared-types';
+import {
+  ALLOWED_NOTE_MIME_TYPES,
+  MAX_NOTE_ATTACHMENT_BYTES,
+} from '@codearena/validation';
 import { notificationQueue } from '../../queues/notification.queue.js';
 import { AppError } from '../../shared/errors.js';
+import {
+  buildNoteObjectKey,
+  objectStorageService,
+  sanitizeFileName,
+} from '../../shared/storage.js';
 import { recordAuditLog } from '../audit/audit.service.js';
 import { classroomsRepository } from './classrooms.repository.js';
 import type {
@@ -21,7 +33,9 @@ import type {
   CreateAssignmentInput,
   CreateClassroomInput,
   CreateClassroomNoteInput,
+  FinalizeNoteAttachmentInput,
   JoinClassroomInput,
+  RequestNoteUploadUrlInput,
   UpdateClassroomInput,
   UpdateClassroomMemberInput,
   UpdateClassroomNoteInput,
@@ -146,6 +160,34 @@ function formatAnnouncement(a: {
   };
 }
 
+function formatAttachment(att: {
+  id: string;
+  noteId: string;
+  classroomId: string;
+  uploaderId: string;
+  fileName: string;
+  objectKey: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256Hash: string | null;
+  version: number;
+  createdAt: Date;
+}): NoteAttachment {
+  return {
+    id: att.id,
+    noteId: att.noteId,
+    classroomId: att.classroomId,
+    uploaderId: att.uploaderId,
+    fileName: att.fileName,
+    objectKey: att.objectKey,
+    mimeType: att.mimeType,
+    sizeBytes: att.sizeBytes,
+    sha256Hash: att.sha256Hash,
+    version: att.version,
+    createdAt: att.createdAt.toISOString(),
+  };
+}
+
 function formatNote(n: {
   id: string;
   classroomId: string;
@@ -154,6 +196,19 @@ function formatNote(n: {
   title: string;
   contentMarkdown: string;
   tagIds: string[];
+  attachments?: Array<{
+    id: string;
+    noteId: string;
+    classroomId: string;
+    uploaderId: string;
+    fileName: string;
+    objectKey: string;
+    mimeType: string;
+    sizeBytes: number;
+    sha256Hash: string | null;
+    version: number;
+    createdAt: Date;
+  }>;
   createdAt: Date;
   updatedAt: Date;
 }): ClassroomNote {
@@ -165,6 +220,7 @@ function formatNote(n: {
     title: n.title,
     contentMarkdown: n.contentMarkdown,
     tagIds: n.tagIds,
+    attachments: (n.attachments ?? []).map(formatAttachment),
     createdAt: n.createdAt.toISOString(),
     updatedAt: n.updatedAt.toISOString(),
   };
@@ -825,6 +881,168 @@ export const classroomsService = {
     if (result.count === 0) {
       throw new AppError(404, 'NOT_FOUND', 'Note not found');
     }
+    return { deleted: true };
+  },
+
+  async requestNoteUploadUrl(
+    classroomId: string,
+    actorId: string,
+    input: RequestNoteUploadUrlInput,
+    roles: RoleName[] = [],
+  ): Promise<NoteUploadUrlResponse> {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can upload note files');
+    }
+
+    const objectKey = buildNoteObjectKey(classroomId, input.fileName);
+    const signed = await objectStorageService.createPresignedPutUrl({
+      objectKey,
+      mimeType: input.mimeType,
+      sizeBytes: input.sizeBytes,
+    });
+
+    return {
+      uploadUrl: signed.uploadUrl,
+      objectKey,
+      expiresInSeconds: signed.expiresInSeconds,
+      requiredHeaders: signed.requiredHeaders,
+    };
+  },
+
+  async finalizeNoteAttachment(
+    classroomId: string,
+    noteId: string,
+    actorId: string,
+    input: FinalizeNoteAttachmentInput,
+    roles: RoleName[] = [],
+  ): Promise<NoteAttachment> {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can attach note files');
+    }
+
+    const expectedPrefix = `classrooms/${classroomId}/`;
+    if (!input.objectKey.startsWith(expectedPrefix) || input.objectKey.includes('..')) {
+      throw new AppError(403, 'FORBIDDEN', 'Invalid object key for this classroom');
+    }
+
+    const note = await classroomsRepository.findNoteById(classroomId, noteId);
+    if (!note) {
+      throw new AppError(404, 'NOT_FOUND', 'Class note not found');
+    }
+
+    // Verify actual uploaded object via HeadObject (never trust client-reported size/type blindly)
+    let head: { contentLength: number; contentType: string | null };
+    try {
+      head = await objectStorageService.headObject(input.objectKey);
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      throw new AppError(400, 'VALIDATION_ERROR', 'Uploaded file could not be verified in storage');
+    }
+
+    if (head.contentLength <= 0 || head.contentLength > MAX_NOTE_ATTACHMENT_BYTES) {
+      await objectStorageService.deleteObject(input.objectKey).catch(() => {});
+      throw new AppError(400, 'VALIDATION_ERROR', 'Uploaded file exceeds the 25 MB limit or is empty');
+    }
+
+    const allowedSet = new Set<string>(ALLOWED_NOTE_MIME_TYPES);
+    const verifiedMime = head.contentType?.split(';')[0]?.trim().toLowerCase() ?? input.mimeType;
+    if (!allowedSet.has(verifiedMime)) {
+      await objectStorageService.deleteObject(input.objectKey).catch(() => {});
+      throw new AppError(400, 'VALIDATION_ERROR', 'Uploaded file type is not allowed');
+    }
+
+    const safeName = sanitizeFileName(input.fileName);
+    const latest = await classroomsRepository.findLatestAttachmentVersion(noteId, safeName);
+    const version = (latest?.version ?? 0) + 1;
+
+    const created = await classroomsRepository.createNoteAttachment({
+      noteId,
+      classroomId,
+      uploaderId: actorId,
+      fileName: safeName,
+      objectKey: input.objectKey,
+      mimeType: verifiedMime,
+      sizeBytes: head.contentLength,
+      sha256Hash: input.sha256Hash ?? null,
+      version,
+    });
+
+    // Notify APPROVED classroom members only
+    const memberInfo = await classroomsRepository.findClassroomMemberIds(classroomId);
+    if (memberInfo) {
+      await Promise.all(
+        memberInfo.members.map((m) =>
+          notificationQueue.add('classroom-note-attachment', {
+            userId: m.studentId,
+            channel: 'IN_APP',
+            type: 'CLASSROOM_NOTE_ATTACHMENT',
+            title: `[${classroom.name}] New attachment on "${note.title}"`,
+            body: `${safeName} (v${version}) has been uploaded to class notes.`,
+            metadata: { classroomId, noteId, attachmentId: created.id },
+          }),
+        ),
+      );
+    }
+
+    return formatAttachment(created);
+  },
+
+  async getNoteAttachmentDownloadUrl(
+    classroomId: string,
+    attachmentId: string,
+    userId: string,
+    roles: RoleName[] = [],
+  ): Promise<NoteAttachmentDownloadResponse> {
+    await assertApprovedOrManager(classroomId, userId, roles);
+
+    const attachment = await classroomsRepository.findNoteAttachment(classroomId, attachmentId);
+    if (!attachment) {
+      throw new AppError(404, 'NOT_FOUND', 'Attachment not found');
+    }
+
+    const signed = await objectStorageService.createPresignedGetUrl({
+      objectKey: attachment.objectKey,
+      fileName: attachment.fileName,
+      mimeType: attachment.mimeType,
+    });
+
+    return {
+      downloadUrl: signed.downloadUrl,
+      fileName: attachment.fileName,
+      mimeType: attachment.mimeType,
+      expiresInSeconds: signed.expiresInSeconds,
+    };
+  },
+
+  async deleteNoteAttachment(
+    classroomId: string,
+    attachmentId: string,
+    actorId: string,
+    roles: RoleName[] = [],
+  ) {
+    const classroom = await classroomsRepository.findById(classroomId);
+    if (!classroom) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found');
+    }
+    if (!canManageClassroom(classroom, actorId, roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the classroom teacher can delete attachments');
+    }
+
+    const existing = await classroomsRepository.findNoteAttachment(classroomId, attachmentId);
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Attachment not found');
+    }
+
+    await classroomsRepository.deleteNoteAttachment(classroomId, attachmentId);
+    await objectStorageService.deleteObject(existing.objectKey).catch(() => {});
     return { deleted: true };
   },
 };

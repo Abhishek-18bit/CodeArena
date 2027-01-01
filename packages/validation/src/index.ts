@@ -224,6 +224,60 @@ export const reviewClassroomMemberSchema = z.object({
   decision: z.enum(['APPROVED', 'REJECTED', 'REMOVED']),
 });
 
+export const ALLOWED_NOTE_MIME_TYPES = [
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'text/plain',
+  'text/markdown',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/zip',
+] as const;
+
+export const MAX_NOTE_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
+export const noteMimeTypeSchema = z.enum(ALLOWED_NOTE_MIME_TYPES, {
+  errorMap: () => ({
+    message:
+      'Unsupported file type. Allowed: PDF, PNG, JPEG, WebP, TXT, Markdown, DOCX, PPTX, or ZIP.',
+  }),
+});
+
+export const requestNoteUploadUrlSchema = z.object({
+  fileName: z.string().trim().min(1).max(200),
+  mimeType: noteMimeTypeSchema,
+  sizeBytes: z
+    .number()
+    .int()
+    .min(1, 'File cannot be empty')
+    .max(MAX_NOTE_ATTACHMENT_BYTES, 'File exceeds 25 MB limit'),
+  sha256Hash: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-f0-9]{64}$/, 'Invalid SHA-256 hash')
+    .optional(),
+});
+
+export const finalizeNoteAttachmentSchema = z.object({
+  objectKey: z.string().trim().min(1).max(500),
+  fileName: z.string().trim().min(1).max(200),
+  mimeType: noteMimeTypeSchema,
+  sizeBytes: z
+    .number()
+    .int()
+    .min(1, 'File cannot be empty')
+    .max(MAX_NOTE_ATTACHMENT_BYTES, 'File exceeds 25 MB limit'),
+  sha256Hash: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-f0-9]{64}$/, 'Invalid SHA-256 hash')
+    .optional(),
+});
+
 export const createClassroomNoteSchema = z.object({
   title: z.string().trim().min(2).max(160),
   contentMarkdown: z.string().trim().min(1).max(20_000),
@@ -613,6 +667,8 @@ export type UpdateClassroomMemberInput = z.infer<typeof updateClassroomMemberSch
 export type ReviewClassroomMemberInput = z.infer<typeof reviewClassroomMemberSchema>;
 export type CreateClassroomNoteInput = z.infer<typeof createClassroomNoteSchema>;
 export type UpdateClassroomNoteInput = z.infer<typeof updateClassroomNoteSchema>;
+export type RequestNoteUploadUrlInput = z.infer<typeof requestNoteUploadUrlSchema>;
+export type FinalizeNoteAttachmentInput = z.infer<typeof finalizeNoteAttachmentSchema>;
 export type PinClassroomAnnouncementInput = z.infer<typeof pinClassroomAnnouncementSchema>;
 export type CreateAssignmentInput = z.infer<typeof createAssignmentSchema>;
 export type GoogleAuthInput = z.infer<typeof googleAuthSchema>;

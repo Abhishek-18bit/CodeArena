@@ -5,8 +5,10 @@ export {
   createAssignmentSchema,
   createClassroomNoteSchema,
   createClassroomSchema,
+  finalizeNoteAttachmentSchema,
   joinClassroomSchema,
   pinClassroomAnnouncementSchema,
+  requestNoteUploadUrlSchema,
   reviewClassroomMemberSchema,
   updateClassroomMemberSchema,
   updateClassroomNoteSchema,
@@ -15,8 +17,10 @@ export {
   type CreateAssignmentInput,
   type CreateClassroomInput,
   type CreateClassroomNoteInput,
+  type FinalizeNoteAttachmentInput,
   type JoinClassroomInput,
   type PinClassroomAnnouncementInput,
+  type RequestNoteUploadUrlInput,
   type ReviewClassroomMemberInput,
   type UpdateClassroomInput,
   type UpdateClassroomMemberInput,
@@ -40,6 +44,11 @@ export const classroomAnnouncementParamSchema = z.object({
 export const classroomNoteParamSchema = z.object({
   id: z.string().uuid(),
   noteId: z.string().uuid(),
+});
+
+export const classroomAttachmentParamSchema = z.object({
+  id: z.string().uuid(),
+  attachmentId: z.string().uuid(),
 });
 
 export const listMembersQuerySchema = z.object({

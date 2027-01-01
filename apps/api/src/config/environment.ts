@@ -28,6 +28,12 @@ const envSchema = z.object({
   AI_API_KEY: z.string().optional().default(''),
   AI_BASE_URL: z.string().url().default('https://api.openai.com/v1'),
   AI_MODEL: z.string().default('gpt-4o-mini'),
+  S3_ENDPOINT: z.string().optional().default(''),
+  S3_BUCKET: z.string().optional().default(''),
+  S3_REGION: z.string().optional().default('auto'),
+  S3_ACCESS_KEY_ID: z.string().optional().default(''),
+  S3_SECRET_ACCESS_KEY: z.string().optional().default(''),
+  S3_FORCE_PATH_STYLE: z.string().optional().default('true'),
 });
 
 const parsed = envSchema.safeParse(process.env);

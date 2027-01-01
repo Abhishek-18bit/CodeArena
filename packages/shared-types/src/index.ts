@@ -460,6 +460,49 @@ export interface ClassroomAnnouncement {
   updatedAt: string;
 }
 
+export interface NoteAttachment {
+  id: string;
+  noteId: string;
+  classroomId: string;
+  uploaderId: string;
+  fileName: string;
+  objectKey: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256Hash: string | null;
+  version: number;
+  createdAt: string;
+}
+
+export interface NoteUploadUrlRequest {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256Hash?: string;
+}
+
+export interface NoteUploadUrlResponse {
+  uploadUrl: string;
+  objectKey: string;
+  expiresInSeconds: number;
+  requiredHeaders: Record<string, string>;
+}
+
+export interface FinalizeNoteAttachmentRequest {
+  objectKey: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256Hash?: string;
+}
+
+export interface NoteAttachmentDownloadResponse {
+  downloadUrl: string;
+  fileName: string;
+  mimeType: string;
+  expiresInSeconds: number;
+}
+
 export interface ClassroomNote {
   id: string;
   classroomId: string;
@@ -468,6 +511,7 @@ export interface ClassroomNote {
   title: string;
   contentMarkdown: string;
   tagIds: string[];
+  attachments?: NoteAttachment[];
   createdAt: string;
   updatedAt: string;
 }
