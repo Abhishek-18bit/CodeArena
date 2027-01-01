@@ -133,7 +133,7 @@ export default function PublicPortfolioScreen() {
   }
 
   return (
-    <Screen scroll maxWidth={1120}>
+    <Screen scroll>
       <Stack.Screen options={{ headerShown: false }} />
 
       {/* Top Breadcrumb & Owner Action Bar */}

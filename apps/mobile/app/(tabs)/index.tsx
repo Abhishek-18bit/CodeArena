@@ -157,7 +157,7 @@ export default function DashboardScreen() {
   ];
 
   return (
-    <Screen scroll maxWidth={1080}>
+    <Screen scroll>
       {/* Compact Header Row */}
       <View style={styles.headerRow}>
         <View style={styles.headerLeft}>

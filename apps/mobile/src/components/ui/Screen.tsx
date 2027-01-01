@@ -10,7 +10,7 @@ interface ScreenProps {
   maxWidth?: number | 'full';
 }
 
-export function Screen({ children, scroll = false, maxWidth = 1200 }: ScreenProps) {
+export function Screen({ children, scroll = false, maxWidth = 1440 }: ScreenProps) {
   const innerConstraint =
     maxWidth === 'full' ? styles.fullWidth : [styles.constrained, { maxWidth }];
 

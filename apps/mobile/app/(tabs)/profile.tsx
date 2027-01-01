@@ -189,7 +189,7 @@ export default function ProfileScreen() {
   if (!activeUser) return null;
 
   return (
-    <Screen scroll maxWidth={1080}>
+    <Screen scroll>
       {isTeacher ? (
         <TeacherProfileView
           user={activeUser}

@@ -68,7 +68,7 @@ export default function StudyTracksScreen() {
     activeProblems.find((p) => statusByProblem.get(p.id) !== 'SOLVED') ?? activeProblems[0];
 
   return (
-    <Screen scroll maxWidth={1080}>
+    <Screen scroll>
       <Stack.Screen options={{ headerShown: true, title: 'Study Tracks' }} />
 
       {/* Context Header */}
