@@ -8,6 +8,8 @@ export interface CodeEditorProps {
   fontSize: number;
   height?: number;
   onChange: (code: string) => void;
+  onCursorChange?: (pos: { line: number; col: number }) => void;
+  onDiagnosticsChange?: (counts: { errors: number; warnings: number }) => void;
   onRun?: (code: string) => void;
   onSubmit?: (code: string) => void;
 }

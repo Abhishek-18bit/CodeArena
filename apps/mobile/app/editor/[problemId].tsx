@@ -6,10 +6,11 @@ import {
   type GeneratedTestCase,
   Language,
   type SubmissionBenchmarkData,
+  type SubmissionTestResult,
   Verdict,
 } from '@codearena/shared-types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -22,17 +23,33 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { EditorWorkspace } from '../../src/components/editor/EditorWorkspace';
+import {
+  EditorWorkspace,
+  type VerdictSummary,
+} from '../../src/components/editor/EditorWorkspace';
 import { Badge } from '../../src/components/ui/Badge';
 import { Button } from '../../src/components/ui/Button';
 import { Card } from '../../src/components/ui/Card';
+import { Icon } from '../../src/components/ui/Icons';
 import { MarkdownText } from '../../src/components/ui/MarkdownText';
-import { Screen } from '../../src/components/ui/Screen';
+import { SUPPORTED_LANGUAGES } from '../../src/constants/editor';
 import { apiClient } from '../../src/lib/api';
 import { getSocket } from '../../src/lib/socket';
 import { colors, radius, spacing } from '../../src/theme/tokens';
 
-type LeftTab = 'description' | 'editorial' | 'submissions' | 'discussions';
+type LeftTab = 'description' | 'editorial' | 'submissions' | 'discussions' | 'hints';
+
+function isHovered(state: unknown): boolean {
+  return Boolean((state as { hovered?: boolean }).hovered);
+}
+
+function formatTimer(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
 
 async function pollSubmissionResult(submissionId: string) {
   for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -47,6 +64,7 @@ async function pollSubmissionResult(submissionId: string) {
 }
 
 export default function ProblemEditorScreen() {
+  const router = useRouter();
   const { problemId, assessmentId } = useLocalSearchParams<{
     problemId: string;
     assessmentId?: string;
@@ -56,10 +74,20 @@ export default function ProblemEditorScreen() {
   const queryClient = useQueryClient();
 
   const [leftTab, setLeftTab] = useState<LeftTab>('description');
-  const [splitRatio, setSplitRatio] = useState<number>(0.45);
+  const [splitRatio, setSplitRatio] = useState<number>(0.44);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const splitContainerRef = useRef<View | null>(null);
+
+  const [language, setLanguage] = useState<Language>(Language.CPP);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [timerPaused, setTimerPaused] = useState(false);
+  const [isPageFullscreen, setIsPageFullscreen] = useState(false);
+
   const [isExecuting, setIsExecuting] = useState(false);
+  const [sampleResults, setSampleResults] = useState<SubmissionTestResult[]>([]);
+  const [verdictSummary, setVerdictSummary] = useState<VerdictSummary | null>(null);
   const [outputText, setOutputText] = useState<string | null>(null);
   const [actualStdout, setActualStdout] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -89,6 +117,12 @@ export default function ProblemEditorScreen() {
   const [discussionContent, setDiscussionContent] = useState('');
   const activeSubmissionIdRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    if (timerPaused) return;
+    const id = setInterval(() => setElapsedSeconds((prev) => prev + 1), 1000);
+    return () => clearInterval(id);
+  }, [timerPaused]);
+
   const { data: problemRes, isLoading } = useQuery({
     queryKey: ['problem', problemId],
     queryFn: () => apiClient.problems.getById(problemId),
@@ -97,7 +131,7 @@ export default function ProblemEditorScreen() {
 
   const { data: submissionsRes } = useQuery({
     queryKey: ['problem-submissions', problemId],
-    queryFn: () => apiClient.submissions.list({ problemId, limit: 15 }),
+    queryFn: () => apiClient.submissions.list({ problemId, limit: 20 }),
     enabled: Boolean(problemId),
   });
 
@@ -142,6 +176,7 @@ export default function ProblemEditorScreen() {
   const submissions = submissionsRes?.data.items ?? [];
   const discussions = discussionsRes?.data ?? [];
   const firstSampleInput = problem?.sampleTestCases[0]?.input ?? '';
+  const hasSolved = submissions.some((s) => s.verdict === Verdict.ACCEPTED);
 
   async function renderCompletedSubmission(submissionId: string) {
     const [detailRes, resultsRes] = await Promise.all([
@@ -153,6 +188,14 @@ export default function ProblemEditorScreen() {
 
     void queryClient.invalidateQueries({ queryKey: ['problem-submissions', problemId] });
 
+    // Strictly keep only non-hidden sample results for display
+    setSampleResults(results.filter((r) => !r.isHidden));
+    setVerdictSummary({
+      verdict: detail.verdict,
+      runtimeMs: detail.executionTimeMs,
+      memoryKb: detail.memoryKb,
+    });
+
     if (detail.compileOutput) {
       setErrorText(detail.compileOutput);
       setOutputText(`Verdict: ${detail.verdict}`);
@@ -160,8 +203,8 @@ export default function ProblemEditorScreen() {
       return;
     }
 
-    const firstStdout = results.find((r) => r.stdout !== null)?.stdout ?? null;
-    const firstStderr = results.find((r) => r.stderr)?.stderr ?? null;
+    const firstStdout = results.find((r) => !r.isHidden && r.stdout !== null)?.stdout ?? null;
+    const firstStderr = results.find((r) => !r.isHidden && r.stderr)?.stderr ?? null;
     setActualStdout(firstStdout);
 
     setOutputText(
@@ -212,6 +255,8 @@ export default function ProblemEditorScreen() {
     setActualStdout(null);
     setErrorText(null);
     setBenchmark(null);
+    setSampleResults([]);
+    setVerdictSummary(null);
 
     try {
       const queued = await runner();
@@ -221,7 +266,6 @@ export default function ProblemEditorScreen() {
       const socket = getSocket();
       if (socket?.connected) {
         socket.emit('subscribe:submission', submissionId);
-        // Safety fallback: if socket event is missed or worker restarts, poll after 4s
         setTimeout(() => {
           if (activeSubmissionIdRef.current !== submissionId) return;
           void pollSubmissionResult(submissionId).then(async (completed) => {
@@ -332,6 +376,7 @@ export default function ProblemEditorScreen() {
 
   async function loadSubmissionIntoEditor(submissionId: string) {
     const detail = await apiClient.submissions.getById(submissionId);
+    setLanguage(detail.data.language);
     setExternalCode({
       language: detail.data.language,
       code: detail.data.sourceCode,
@@ -343,27 +388,131 @@ export default function ProblemEditorScreen() {
     }
   }
 
+  function handleBack() {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.navigate('/problems' as never);
+  }
+
+  function handleToggleFullscreen() {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      if (!document.fullscreenElement) {
+        void document.documentElement.requestFullscreen?.().catch(() => {});
+        setIsPageFullscreen(true);
+      } else {
+        void document.exitFullscreen?.().catch(() => {});
+        setIsPageFullscreen(false);
+      }
+    } else {
+      setIsPageFullscreen((p) => !p);
+    }
+  }
+
+  useEffect(() => {
+    if (!isDraggingSplit || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onMove = (e: MouseEvent) => {
+      const ratio = Math.min(0.68, Math.max(0.28, e.clientX / window.innerWidth));
+      setSplitRatio(ratio);
+    };
+    const onUp = () => setIsDraggingSplit(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [isDraggingSplit]);
+
+  const activeLangMeta = SUPPORTED_LANGUAGES.find((l) => l.id === language);
+
+  const tabMeta: Array<{ key: LeftTab; label: string }> = [
+    { key: 'description', label: 'Description' },
+    { key: 'editorial', label: 'Editorial' },
+    { key: 'submissions', label: `Submissions (${submissions.length})` },
+    { key: 'discussions', label: `Discussions (${discussions.length})` },
+    { key: 'hints', label: 'Hints' },
+  ];
+
   const leftPane = problem ? (
-    <View style={styles.paneContent}>
-      <View style={styles.tabRow}>
-        {(['description', 'editorial', 'submissions', 'discussions'] as LeftTab[]).map((tab) => (
-          <Pressable
-            key={tab}
-            onPress={() => setLeftTab(tab)}
-            style={[styles.tabPill, leftTab === tab && styles.tabPillActive]}
-          >
-            <Text style={[styles.tabText, leftTab === tab && styles.tabTextActive]}>
-              {tab === 'description'
-                ? 'Description'
-                : tab === 'editorial'
-                  ? 'Editorial'
-                  : tab === 'submissions'
-                    ? `Submissions (${submissions.length})`
-                    : `Discuss (${discussions.length})`}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+    <View style={styles.leftInner}>
+      {/* 5-Tab Bar */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.tabBarScroll}
+        contentContainerStyle={styles.tabBarContent}
+      >
+        {tabMeta.map((tab) => {
+          const active = leftTab === tab.key;
+          return (
+            <Pressable
+              key={tab.key}
+              onPress={() => setLeftTab(tab.key)}
+              style={(state) => [
+                styles.tabItem,
+                active && styles.tabItemActive,
+                !active && isHovered(state) && styles.tabItemHover,
+              ]}
+            >
+              <Text style={[styles.tabText, active && styles.tabTextActive]}>{tab.label}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {leftTab === 'description' ? (
+        <View style={styles.tabBody}>
+          <Text style={styles.problemTitle}>{problem.title}</Text>
+          <View style={styles.badges}>
+            <Badge
+              label={problem.difficulty}
+              tone={
+                problem.difficulty === Difficulty.EASY
+                  ? 'success'
+                  : problem.difficulty === Difficulty.HARD
+                    ? 'danger'
+                    : 'warning'
+              }
+              size="sm"
+            />
+            {problem.tags.map((tag) => (
+              <Badge key={tag.id} label={tag.name} size="sm" />
+            ))}
+          </View>
+
+          <Card style={styles.statementCard}>
+            <MarkdownText content={problem.description} />
+          </Card>
+
+          {problem.sampleTestCases.map((tc, idx) => (
+            <View key={tc.id} style={styles.exampleCard}>
+              <Text style={styles.exampleHeading}>Example {idx + 1}</Text>
+              <View style={styles.exampleInner}>
+                <Text style={styles.exampleLabel}>Input</Text>
+                <Text style={styles.mono}>{tc.input || '—'}</Text>
+                <Text style={[styles.exampleLabel, { marginTop: 6 }]}>Expected Output</Text>
+                <Text style={styles.mono}>{tc.expectedOutput || '—'}</Text>
+              </View>
+            </View>
+          ))}
+
+          {problem.constraints ? (
+            <View style={styles.constraintsCard}>
+              <Text style={styles.constraintsTitle}>Constraints</Text>
+              <Text style={styles.mono}>{problem.constraints}</Text>
+            </View>
+          ) : null}
+
+          {problem.sqlSetupSql ? (
+            <Card>
+              <Text style={styles.sectionTitle}>SQLite Table Schema & Seed Data</Text>
+              <Text style={styles.mono}>{problem.sqlSetupSql}</Text>
+            </Card>
+          ) : null}
+        </View>
+      ) : null}
 
       {leftTab === 'editorial' ? (
         <View style={styles.tabBody}>
@@ -384,36 +533,6 @@ export default function ProblemEditorScreen() {
         </View>
       ) : null}
 
-      {leftTab === 'description' ? (
-        <View style={styles.tabBody}>
-          <Text style={styles.title}>{problem.title}</Text>
-          <View style={styles.badges}>
-            <Badge
-              label={problem.difficulty}
-              tone={problem.difficulty === Difficulty.EASY ? 'success' : 'warning'}
-            />
-            {problem.tags.map((tag) => (
-              <Badge key={tag.id} label={tag.name} />
-            ))}
-          </View>
-          <Card>
-            <MarkdownText content={problem.description} />
-          </Card>
-          {problem.constraints ? (
-            <Card>
-              <Text style={styles.sectionTitle}>Constraints</Text>
-              <Text style={styles.mono}>{problem.constraints}</Text>
-            </Card>
-          ) : null}
-          {problem.sqlSetupSql ? (
-            <Card>
-              <Text style={styles.sectionTitle}>SQLite Table Schema & Seed Data</Text>
-              <Text style={styles.mono}>{problem.sqlSetupSql}</Text>
-            </Card>
-          ) : null}
-        </View>
-      ) : null}
-
       {leftTab === 'submissions' ? (
         <View style={styles.tabBody}>
           {submissions.length === 0 ? (
@@ -421,23 +540,29 @@ export default function ProblemEditorScreen() {
               <Text style={styles.muted}>No submissions yet for this problem.</Text>
             </Card>
           ) : (
-            submissions.map((sub) => (
-              <Pressable key={sub.id} onPress={() => void loadSubmissionIntoEditor(sub.id)}>
-                <Card>
-                  <View style={styles.rowBetween}>
+            <View style={styles.subTable}>
+              {submissions.map((sub) => (
+                <Pressable
+                  key={sub.id}
+                  onPress={() => void loadSubmissionIntoEditor(sub.id)}
+                  style={(state) => [styles.subRow, isHovered(state) && styles.subRowHover]}
+                >
+                  <View style={styles.subRowTop}>
                     <Badge
-                      label={sub.verdict}
+                      label={sub.verdict.replace(/_/g, ' ')}
                       tone={sub.verdict === Verdict.ACCEPTED ? 'success' : 'warning'}
+                      size="sm"
                     />
-                    <Text style={styles.muted}>{sub.language.toUpperCase()}</Text>
+                    <Text style={styles.subLang}>{sub.language.toUpperCase()}</Text>
                   </View>
                   <Text style={styles.muted}>
-                    {sub.executionTimeMs !== null ? `${sub.executionTimeMs} ms` : '—'} ·{' '}
-                    {new Date(sub.createdAt).toLocaleString()} (tap to load code)
+                    {sub.executionTimeMs !== null ? `${sub.executionTimeMs} ms` : '—'}
+                    {sub.memoryKb !== null ? ` · ${(sub.memoryKb / 1024).toFixed(1)} MB` : ''} ·{' '}
+                    {new Date(sub.createdAt).toLocaleString()} (tap to load)
                   </Text>
-                </Card>
-              </Pressable>
-            ))
+                </Pressable>
+              ))}
+            </View>
           )}
         </View>
       ) : null}
@@ -459,10 +584,11 @@ export default function ProblemEditorScreen() {
               onChangeText={setDiscussionContent}
               placeholder="Explain your approach..."
               placeholderTextColor={colors.textMuted}
-              style={[styles.input, { minHeight: 80 }]}
+              style={[styles.input, { minHeight: 80, textAlignVertical: 'top' }]}
             />
             <Button
               label="Post Discussion"
+              size="sm"
               onPress={() => postDiscussionMutation.mutate()}
               loading={postDiscussionMutation.isPending}
               disabled={!discussionTitle.trim() || discussionContent.trim().length < 10}
@@ -485,197 +611,269 @@ export default function ProblemEditorScreen() {
           ))}
         </View>
       ) : null}
+
+      {leftTab === 'hints' ? (
+        <View style={styles.tabBody}>
+          <Card>
+            <Text style={styles.sectionTitle}>AI Tools & Guided Hints</Text>
+            <Text style={styles.muted}>
+              Progressive hints guide you without spoiling the full solution.
+              {assessmentId ? ' Disabled during active assessments.' : ''}
+            </Text>
+            <View style={styles.aiButtonRow}>
+              <View style={{ flex: 1 }}>
+                <Button
+                  label={hintTier < 3 ? `Reveal Hint (${hintTier}/3)` : 'Refresh Hint 3'}
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => void handleRequestHint()}
+                  loading={isLoadingHint}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button
+                  label="Edge Cases"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => void handleGenerateTestCases()}
+                  loading={isGeneratingCases}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button
+                  label="Analyze Big-O"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => void handleAnalyzeComplexity()}
+                  loading={isAnalyzingComplexity}
+                />
+              </View>
+            </View>
+          </Card>
+
+          {Object.keys(hintsByTier).length > 0 ? (
+            <Card>
+              <View style={styles.rowBetween}>
+                <Text style={styles.sectionTitle}>Progressive Guided Hints</Text>
+                {hintTier < 3 ? (
+                  <Pressable onPress={() => void handleRequestHint(hintTier + 1)}>
+                    <Text style={styles.loadCaseText}>Reveal Hint {hintTier + 1} →</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              {[1, 2, 3].map((tier) =>
+                hintsByTier[tier] ? (
+                  <View key={tier} style={styles.hintTierCard}>
+                    <Badge label={`Tier ${tier}`} tone="warning" size="sm" />
+                    <MarkdownText content={hintsByTier[tier]!} />
+                  </View>
+                ) : null,
+              )}
+            </Card>
+          ) : null}
+
+          {complexityResult ? (
+            <Card>
+              <View style={styles.rowBetween}>
+                <Text style={styles.sectionTitle}>Big-O Complexity Analysis</Text>
+                <View style={styles.badges}>
+                  <Badge label={`Time: ${complexityResult.timeComplexity}`} tone="info" size="sm" />
+                  <Badge
+                    label={`Space: ${complexityResult.spaceComplexity}`}
+                    tone="success"
+                    size="sm"
+                  />
+                </View>
+              </View>
+              <Text style={styles.muted}>{complexityResult.explanation}</Text>
+              {complexityResult.suggestions.map((tip, i) => (
+                <Text key={i} style={styles.tipText}>
+                  • {tip}
+                </Text>
+              ))}
+            </Card>
+          ) : null}
+
+          {generatedCases.length > 0 ? (
+            <Card>
+              <Text style={styles.sectionTitle}>Generated Corner & Stress Cases</Text>
+              {generatedCases.map((tc, i) => (
+                <View key={i} style={styles.edgeCaseRow}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.tipText}>{tc.label}</Text>
+                    <Text style={styles.muted}>{tc.reason}</Text>
+                    <Text style={styles.mono}>{tc.stdin}</Text>
+                  </View>
+                  <Pressable
+                    onPress={() => setExternalCustomStdin({ stdin: tc.stdin, nonce: Date.now() })}
+                    style={styles.loadCaseBtn}
+                  >
+                    <Text style={styles.loadCaseText}>Load Input →</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </Card>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   ) : null;
 
-  const rightPane = problem ? (
-    <View style={styles.paneContent}>
-      <EditorWorkspace
-        problemId={problem.id}
-        assessmentId={assessmentId}
-        sampleTestCases={problem.sampleTestCases}
-        initialStdin={firstSampleInput}
-        externalCode={externalCode}
-        externalCustomStdin={externalCustomStdin}
-        onRunCode={handleRunCode}
-        onSubmitCode={handleSubmitCode}
-        onEditorChange={(state) => {
-          liveEditorRef.current = state;
-        }}
-        outputText={outputText}
-        actualStdout={actualStdout}
-        errorText={errorText}
-        isExecuting={isExecuting}
-      />
+  return (
+    <View style={styles.screenRoot}>
+      <Stack.Screen options={{ headerShown: false }} />
 
-      {benchmark ? (
-        <Card>
-          <View style={styles.rowBetween}>
-            <Text style={styles.sectionTitle}>
-              Performance Percentile ({benchmark.language.toUpperCase()})
-            </Text>
-            <Badge label={`Sample: ${benchmark.sampleCount} AC`} tone="primary" />
+      {/* Top Workspace Header Bar */}
+      <View style={styles.topHeader}>
+        {/* Left: Back + Brand + Breadcrumb + Difficulty & Topics */}
+        <View style={styles.headerLeft}>
+          <Pressable
+            onPress={handleBack}
+            accessibilityRole="button"
+            accessibilityLabel="Back to problems"
+            style={(state) => [styles.headerIconBtn, isHovered(state) && styles.btnHover]}
+          >
+            <Icon name="chevronLeft" size={16} color={colors.textSecondary} />
+          </Pressable>
+          <View style={styles.brandChip}>
+            <Icon name="code" size={14} color="#10B981" />
+            {isWide ? <Text style={styles.brandName}>CodeArena</Text> : null}
           </View>
-          <View style={styles.aiButtonRow}>
-            <View style={styles.perfBox}>
-              <Text style={styles.perfValue}>Beats {benchmark.runtimePercentile}%</Text>
-              <Text style={styles.muted}>
-                Runtime: {benchmark.executionTimeMs} ms (Fastest {benchmark.fastestMs} ms)
-              </Text>
-            </View>
-            <View style={styles.perfBox}>
-              <Text style={styles.perfValue}>Beats {benchmark.memoryPercentile}%</Text>
-              <Text style={styles.muted}>Memory: {benchmark.memoryKb} KB</Text>
-            </View>
-          </View>
-          <View style={styles.histRow}>
-            {benchmark.histogram.map((bucket) => {
-              const maxBucket = Math.max(1, ...benchmark.histogram.map((b) => b.count));
-              const barPct = Math.max(12, Math.round((bucket.count / maxBucket) * 100));
-              return (
-                <View key={bucket.rangeLabel} style={styles.histCol}>
-                  <View style={styles.histBarTrack}>
-                    <View
-                      style={[
-                        styles.histBar,
-                        {
-                          height: `${barPct}%`,
-                          backgroundColor: bucket.isUserBucket ? colors.success : colors.primary,
-                        },
-                      ]}
-                    />
-                  </View>
-                  <Text style={styles.histLabel} numberOfLines={1}>
-                    {bucket.rangeLabel}
-                  </Text>
+          <Text style={styles.slash}>/</Text>
+          <Text style={styles.breadcrumbTitle} numberOfLines={1}>
+            {problem ? problem.title : 'Problem Workspace'}
+          </Text>
+          {problem && isWide ? (
+            <Badge
+              label={problem.difficulty}
+              tone={
+                problem.difficulty === Difficulty.EASY
+                  ? 'success'
+                  : problem.difficulty === Difficulty.HARD
+                    ? 'danger'
+                    : 'warning'
+              }
+              size="sm"
+            />
+          ) : null}
+          {problem && isWide
+            ? problem.tags.slice(0, 3).map((tag) => (
+                <View key={tag.id} style={styles.topicMini}>
+                  <Text style={styles.topicMiniText}>{tag.name}</Text>
                 </View>
-              );
-            })}
-          </View>
-        </Card>
-      ) : null}
+              ))
+            : null}
+        </View>
 
-      <View style={styles.aiButtonRow}>
-        <View style={{ flex: 1 }}>
-          <Button
-            label={hintTier < 3 ? `Guided Hint (${hintTier}/3)` : 'Refresh Hint 3'}
-            variant="secondary"
-            onPress={() => void handleRequestHint()}
-            loading={isLoadingHint}
-          />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Button
-            label="Edge Cases"
-            variant="secondary"
-            onPress={() => void handleGenerateTestCases()}
-            loading={isGeneratingCases}
-          />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Button
-            label="Analyze Big-O"
-            variant="secondary"
-            onPress={handleAnalyzeComplexity}
-            loading={isAnalyzingComplexity}
-          />
+        {/* Center: Live Timer + Submissions + Real Status */}
+        {isWide && problem ? (
+          <View style={styles.headerCenter}>
+            <Pressable
+              onPress={() => setTimerPaused((p) => !p)}
+              accessibilityRole="button"
+              accessibilityLabel={timerPaused ? 'Resume timer' : 'Pause timer'}
+              style={styles.timerChip}
+            >
+              <Text style={styles.timerText}>
+                {timerPaused ? 'II ' : ''}
+                {formatTimer(elapsedSeconds)}
+              </Text>
+            </Pressable>
+            <Text style={styles.headerMeta}>Submissions: {submissions.length}</Text>
+            {assessmentId ? (
+              <Badge label="Assessment" tone="warning" size="sm" />
+            ) : hasSolved ? (
+              <Badge label="Solved" tone="success" size="sm" />
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* Right: Language Dropdown + Settings + Fullscreen */}
+        <View style={styles.headerRight}>
+          <View style={styles.langDropdownWrap}>
+            <Pressable
+              onPress={() => setLangMenuOpen((p) => !p)}
+              accessibilityRole="button"
+              accessibilityLabel="Select language"
+              style={(state) => [styles.langSelectBtn, isHovered(state) && styles.btnHover]}
+            >
+              <Icon name="code" size={12.5} color="#10B981" />
+              <Text style={styles.langSelectText}>
+                {activeLangMeta?.label ?? language.toUpperCase()}
+              </Text>
+              <Text style={styles.chevronDown}>▾</Text>
+            </Pressable>
+
+            {langMenuOpen ? (
+              <View style={styles.langMenu}>
+                {SUPPORTED_LANGUAGES.map((opt) => {
+                  const active = opt.id === language;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => {
+                        setLanguage(opt.id);
+                        setLangMenuOpen(false);
+                      }}
+                      style={(state) => [
+                        styles.langMenuItem,
+                        active && styles.langMenuItemActive,
+                        isHovered(state) && styles.btnHover,
+                      ]}
+                    >
+                      <Text style={[styles.langMenuText, active && styles.langMenuTextActive]}>
+                        {opt.label}
+                      </Text>
+                      {active ? <Icon name="checkCircle" size={12} color="#10B981" /> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+          </View>
+
+          <Pressable
+            onPress={() => setSettingsOpen((p) => !p)}
+            accessibilityRole="button"
+            accessibilityLabel="Editor settings"
+            style={(state) => [
+              styles.headerIconBtn,
+              settingsOpen && styles.headerIconBtnActive,
+              isHovered(state) && styles.btnHover,
+            ]}
+          >
+            <Text style={styles.gearGlyph}>⚙</Text>
+          </Pressable>
+
+          {Platform.OS === 'web' ? (
+            <Pressable
+              onPress={handleToggleFullscreen}
+              accessibilityRole="button"
+              accessibilityLabel="Toggle fullscreen"
+              style={(state) => [styles.headerIconBtn, isHovered(state) && styles.btnHover]}
+            >
+              <Text style={styles.gearGlyph}>{isPageFullscreen ? '⤡' : '⤢'}</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
-      {generatedCases.length > 0 ? (
-        <Card>
-          <Text style={styles.sectionTitle}>Generated Corner & Stress Cases</Text>
-          {generatedCases.map((tc, i) => (
-            <View key={i} style={styles.edgeCaseRow}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={styles.tipText}>{tc.label}</Text>
-                <Text style={styles.muted}>{tc.reason}</Text>
-                <Text style={styles.mono}>{tc.stdin}</Text>
-              </View>
-              <Pressable
-                onPress={() => setExternalCustomStdin({ stdin: tc.stdin, nonce: Date.now() })}
-                style={styles.loadCaseBtn}
-              >
-                <Text style={styles.loadCaseText}>Load Input →</Text>
-              </Pressable>
-            </View>
-          ))}
-        </Card>
+      {isLoading ? (
+        <View style={styles.loaderWrap}>
+          <ActivityIndicator color={colors.primary} size="large" />
+        </View>
       ) : null}
-
-      {complexityResult ? (
-        <Card>
-          <View style={styles.rowBetween}>
-            <Text style={styles.sectionTitle}>Big-O Complexity Analysis</Text>
-            <View style={styles.badges}>
-              <Badge label={`Time: ${complexityResult.timeComplexity}`} tone="primary" />
-              <Badge label={`Space: ${complexityResult.spaceComplexity}`} tone="success" />
-            </View>
-          </View>
-          <Text style={styles.muted}>{complexityResult.explanation}</Text>
-          {complexityResult.suggestions.map((tip, i) => (
-            <Text key={i} style={styles.tipText}>
-              • {tip}
-            </Text>
-          ))}
-        </Card>
-      ) : null}
-
-      {Object.keys(hintsByTier).length > 0 ? (
-        <Card>
-          <View style={styles.rowBetween}>
-            <Text style={styles.sectionTitle}>Progressive Guided Hints</Text>
-            {hintTier < 3 ? (
-              <Pressable onPress={() => void handleRequestHint(hintTier + 1)}>
-                <Text style={styles.loadCaseText}>Reveal Hint {hintTier + 1} →</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          {[1, 2, 3].map((tier) =>
-            hintsByTier[tier] ? (
-              <View key={tier} style={styles.hintTierCard}>
-                <Badge label={`Tier ${tier}`} tone="primary" />
-                <MarkdownText content={hintsByTier[tier]!} />
-              </View>
-            ) : null,
-          )}
-        </Card>
-      ) : null}
-    </View>
-  ) : null;
-
-  useEffect(() => {
-    if (!isDraggingSplit || Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const onMove = (e: MouseEvent) => {
-      const ratio = Math.min(0.7, Math.max(0.28, e.clientX / window.innerWidth));
-      setSplitRatio(ratio);
-    };
-    const onUp = () => setIsDraggingSplit(false);
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-  }, [isDraggingSplit]);
-
-  return (
-    <Screen scroll={!isWide}>
-      <Stack.Screen
-        options={{ headerShown: true, title: problem ? problem.title : 'CodeArena IDE' }}
-      />
-
-      {isLoading ? <ActivityIndicator color={colors.primary} /> : null}
 
       {problem ? (
         isWide ? (
           <View ref={splitContainerRef} style={styles.splitContainer}>
             <ScrollView
               style={{ flex: splitRatio }}
-              contentContainerStyle={styles.splitScroll}
+              contentContainerStyle={styles.leftScrollContent}
             >
               {leftPane}
             </ScrollView>
+
             {Platform.OS === 'web' ? (
               <View
                 // @ts-expect-error web mouse event prop supported by react-native-web
@@ -683,184 +881,443 @@ export default function ProblemEditorScreen() {
                 style={styles.splitDivider}
               />
             ) : null}
+
             <ScrollView
               style={{ flex: 1 - splitRatio }}
-              contentContainerStyle={styles.splitScroll}
+              contentContainerStyle={styles.rightScrollContent}
             >
-              {rightPane}
+              <EditorWorkspace
+                problemId={problem.id}
+                assessmentId={assessmentId}
+                sampleTestCases={problem.sampleTestCases}
+                initialStdin={firstSampleInput}
+                language={language}
+                onLanguageChange={setLanguage}
+                settingsOpen={settingsOpen}
+                externalCode={externalCode}
+                externalCustomStdin={externalCustomStdin}
+                onRunCode={handleRunCode}
+                onSubmitCode={handleSubmitCode}
+                onEditorChange={(state) => {
+                  liveEditorRef.current = state;
+                }}
+                sampleResults={sampleResults}
+                verdictSummary={verdictSummary}
+                benchmark={benchmark}
+                outputText={outputText}
+                actualStdout={actualStdout}
+                errorText={errorText}
+                isExecuting={isExecuting}
+                isWide={isWide}
+              />
             </ScrollView>
           </View>
         ) : (
-          <View style={styles.mobileStack}>
+          <ScrollView contentContainerStyle={styles.mobileScroll}>
             {leftPane}
-            {rightPane}
-          </View>
+            <EditorWorkspace
+              problemId={problem.id}
+              assessmentId={assessmentId}
+              sampleTestCases={problem.sampleTestCases}
+              initialStdin={firstSampleInput}
+              language={language}
+              onLanguageChange={setLanguage}
+              settingsOpen={settingsOpen}
+              externalCode={externalCode}
+              externalCustomStdin={externalCustomStdin}
+              onRunCode={handleRunCode}
+              onSubmitCode={handleSubmitCode}
+              onEditorChange={(state) => {
+                liveEditorRef.current = state;
+              }}
+              sampleResults={sampleResults}
+              verdictSummary={verdictSummary}
+              benchmark={benchmark}
+              outputText={outputText}
+              actualStdout={actualStdout}
+              errorText={errorText}
+              isExecuting={isExecuting}
+              isWide={false}
+            />
+          </ScrollView>
         )
       ) : null}
-    </Screen>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  splitContainer: {
+  screenRoot: {
+    flex: 1,
+    backgroundColor: '#09090B',
+  },
+  topHeader: {
+    height: 52,
+    paddingHorizontal: 12,
+    backgroundColor: '#0E0E11',
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    zIndex: 50,
+  },
+  headerLeft: {
     flex: 1,
     flexDirection: 'row',
-    gap: spacing.xs,
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
   },
-  splitDivider: {
-    width: 6,
-    backgroundColor: colors.border,
-    borderRadius: 4,
-    // @ts-expect-error web cursor style
-    cursor: 'col-resize',
-  },
-  splitScroll: {
-    paddingBottom: spacing.xl,
-  },
-  mobileStack: {
-    gap: spacing.lg,
-  },
-  paneContent: {
-    gap: spacing.md,
-  },
-  tabRow: {
+  brandChip: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
+    alignItems: 'center',
+    gap: 5,
   },
-  tabPill: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
+  brandName: {
+    color: colors.text,
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  slash: {
+    color: colors.textMuted,
+    fontSize: 13,
+  },
+  breadcrumbTitle: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  topicMini: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderRadius: radius.full,
     backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  tabPillActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
+  topicMiniText: {
+    color: colors.textSecondary,
+    fontSize: 10.5,
+    fontWeight: '600',
   },
-  tabText: {
+  headerCenter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 10,
+    height: 32,
+    borderRadius: radius.full,
+    backgroundColor: '#141418',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  timerChip: {
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  timerText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+    fontFamily: 'monospace',
+  },
+  headerMeta: {
+    color: colors.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    position: 'relative',
+    zIndex: 60,
+  },
+  langDropdownWrap: {
+    position: 'relative',
+    zIndex: 60,
+  },
+  langSelectBtn: {
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.borderBright,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  langSelectText: {
     color: colors.text,
     fontSize: 12,
     fontWeight: '600',
   },
-  tabTextActive: {
-    color: '#0A0A0B',
+  chevronDown: {
+    color: colors.textMuted,
+    fontSize: 10,
+  },
+  langMenu: {
+    position: 'absolute',
+    top: 38,
+    right: 0,
+    width: 150,
+    backgroundColor: '#141418',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderBright,
+    padding: 4,
+    gap: 2,
+    zIndex: 100,
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: '0 16px 40px rgba(0, 0, 0, 0.72)' } as object)
+      : {}),
+  },
+  langMenuItem: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radius.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  langMenuItemActive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+  },
+  langMenuText: {
+    color: colors.textSecondary,
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  langMenuTextActive: {
+    color: '#34D399',
     fontWeight: '700',
+  },
+  headerIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  headerIconBtnActive: {
+    borderColor: 'rgba(16, 185, 129, 0.45)',
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+  },
+  gearGlyph: {
+    color: colors.textSecondary,
+    fontSize: 14,
+  },
+  btnHover: {
+    backgroundColor: colors.surfaceElevated,
+    borderColor: colors.borderBright,
+  },
+  loaderWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splitContainer: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  splitDivider: {
+    width: 5,
+    backgroundColor: colors.border,
+    // @ts-expect-error web cursor style
+    cursor: 'col-resize',
+  },
+  leftScrollContent: {
+    padding: 12,
+    paddingBottom: 32,
+  },
+  rightScrollContent: {
+    padding: 12,
+    paddingBottom: 32,
+  },
+  mobileScroll: {
+    padding: 12,
+    gap: 16,
+    paddingBottom: 40,
+  },
+  leftInner: {
+    gap: 12,
+  },
+  tabBarScroll: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  tabBarContent: {
+    gap: 4,
+    paddingBottom: 6,
+  },
+  tabItem: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: radius.md,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  tabItemHover: {
+    backgroundColor: colors.surfaceAlt,
+  },
+  tabItemActive: {
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.borderBright,
+  },
+  tabText: {
+    color: colors.textSecondary,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  tabTextActive: {
+    color: colors.text,
   },
   tabBody: {
-    gap: spacing.md,
+    gap: 12,
   },
-  title: {
+  problemTitle: {
     color: colors.text,
-    fontSize: 22,
+    fontSize: 21,
     fontWeight: '700',
+    letterSpacing: -0.3,
   },
   badges: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.xs,
+    gap: 6,
+  },
+  statementCard: {
+    padding: 14,
+  },
+  exampleCard: {
+    gap: 6,
+  },
+  exampleHeading: {
+    color: colors.text,
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  exampleInner: {
+    backgroundColor: '#111114',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 12,
+    gap: 3,
+  },
+  exampleLabel: {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  constraintsCard: {
+    backgroundColor: 'rgba(16, 185, 129, 0.06)',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.25)',
+    padding: 12,
+    gap: 6,
+  },
+  constraintsTitle: {
+    color: '#34D399',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  subTable: {
+    gap: 8,
+  },
+  subRow: {
+    backgroundColor: '#111114',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 12,
+    gap: 5,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  subRowHover: {
+    backgroundColor: colors.surfaceAlt,
+    borderColor: colors.borderBright,
+  },
+  subRowTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  subLang: {
+    color: colors.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   sectionTitle: {
     color: colors.text,
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '600',
   },
   mono: {
     color: colors.text,
     fontFamily: 'monospace',
-    fontSize: 13,
+    fontSize: 12.5,
   },
   muted: {
     color: colors.textMuted,
-    fontSize: 13,
+    fontSize: 12.5,
   },
   rowBetween: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   upvote: {
-    color: colors.primary,
-    fontSize: 14,
+    color: colors.success,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   aiButtonRow: {
     flexDirection: 'row',
-    gap: spacing.sm,
+    gap: 8,
+    flexWrap: 'wrap',
   },
   tipText: {
     color: colors.text,
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '600',
-  },
-  perfBox: {
-    flex: 1,
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.md,
-    padding: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 2,
-  },
-  perfValue: {
-    color: colors.success,
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  histRow: {
-    flexDirection: 'row',
-    gap: 6,
-    height: 76,
-    alignItems: 'flex-end',
-  },
-  histCol: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 4,
-  },
-  histBarTrack: {
-    width: '100%',
-    height: 54,
-    justifyContent: 'flex-end',
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  histBar: {
-    width: '100%',
-    borderRadius: 4,
-  },
-  histLabel: {
-    color: colors.textMuted,
-    fontSize: 9,
-    fontFamily: 'monospace',
   },
   edgeCaseRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    paddingVertical: 6,
+    paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
   loadCaseBtn: {
-    paddingHorizontal: spacing.sm + 2,
+    paddingHorizontal: 10,
     paddingVertical: 6,
     backgroundColor: colors.surfaceAlt,
     borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: colors.primary,
+    borderColor: 'rgba(16, 185, 129, 0.45)',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
   },
   loadCaseText: {
-    color: colors.primary,
-    fontSize: 12,
+    color: '#34D399',
+    fontSize: 11.5,
     fontWeight: '700',
   },
   hintTierCard: {
-    gap: 4,
-    paddingVertical: 6,
+    gap: 6,
+    paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
@@ -869,8 +1326,8 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderWidth: 1,
     borderRadius: radius.md,
-    padding: spacing.sm,
+    padding: 10,
     color: colors.text,
-    fontSize: 14,
+    fontSize: 13.5,
   },
 });
