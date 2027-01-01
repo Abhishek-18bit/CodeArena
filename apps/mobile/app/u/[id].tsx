@@ -1,21 +1,56 @@
 import { useQuery } from '@tanstack/react-query';
-import { Stack, useLocalSearchParams } from 'expo-router';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Linking,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import {
+  DifficultyDonutCard,
+  EloRatingChartCard,
+  KpiFlameGauge,
+  KpiProgressRing,
+  KpiRadialTicks,
+  MetallicAchievementsCard,
+  MiniGlyph,
+  PortfolioHeatmapCard,
+  RankEmblem,
+} from '../../src/components/portfolio/PortfolioCharts';
+import { AvatarRing, EloSparkline } from '../../src/components/profile/ProfileVisuals';
 import { Badge } from '../../src/components/ui/Badge';
+import { Button } from '../../src/components/ui/Button';
 import { Card } from '../../src/components/ui/Card';
+import { Icon } from '../../src/components/ui/Icons';
 import { Screen } from '../../src/components/ui/Screen';
 import { apiClient } from '../../src/lib/api';
+import { useAuthStore } from '../../src/stores/auth.store';
 import { colors, radius, spacing } from '../../src/theme/tokens';
 
-function heatColor(count: number): string {
-  if (count <= 0) return colors.surfaceAlt;
-  if (count === 1) return '#064e3b';
-  if (count <= 3) return '#047857';
-  return '#10b981';
+function isHovered(state: unknown): boolean {
+  return Boolean((state as { hovered?: boolean }).hovered);
+}
+
+function deriveHandle(name: string, id: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .slice(0, 20);
+  return slug || id.slice(0, 8);
 }
 
 export default function PublicPortfolioScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
+  const authUser = useAuthStore((s) => s.user);
+  const { width } = useWindowDimensions();
+  const isDesktop = width >= 900;
+  const [copied, setCopied] = useState(false);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['public-portfolio', id],
@@ -23,224 +58,636 @@ export default function PublicPortfolioScreen() {
     enabled: Boolean(id),
   });
 
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const styleId = 'ca-portfolio-print-css';
+    if (document.getElementById(styleId)) return;
+    const styleEl = document.createElement('style');
+    styleEl.id = styleId;
+    styleEl.textContent = `
+      @media print {
+        body { background: #09090B !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        [data-print-hide="true"] { display: none !important; }
+      }
+    `;
+    document.head.appendChild(styleEl);
+  }, []);
+
   const portfolio = data?.data;
-  const activityByDate = new Map(
-    (portfolio?.activity ?? []).map((a) => [a.date, a.submissionsCount]),
-  );
-  const last84Days = Array.from({ length: 84 }, (_, idx) => {
-    const d = new Date(Date.now() - (83 - idx) * 86_400_000);
-    const iso = d.toISOString().slice(0, 10);
-    return { date: iso, count: activityByDate.get(iso) ?? 0 };
-  });
+  const isOwner = Boolean(authUser?.id && portfolio?.id && authUser.id === portfolio.id);
+  const handle = portfolio ? deriveHandle(portfolio.name, portfolio.id) : '';
+  const memberSince = portfolio
+    ? new Date(portfolio.createdAt).toLocaleDateString('en-US', {
+        month: 'short',
+        year: 'numeric',
+      })
+    : '';
+
+  function handleBack() {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.replace((authUser ? '/(tabs)' : '/') as never);
+  }
+
+  function handleCopyShareLink() {
+    if (!portfolio?.id) return;
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.navigator?.clipboard) {
+      const shareUrl = `${window.location.origin}/u/${portfolio.id}`;
+      void window.navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  }
+
+  function handleExportPdf() {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.print();
+    } else {
+      handleCopyShareLink();
+    }
+  }
+
+  function handleOpenUrl(url?: string | null) {
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } else {
+      void Linking.openURL(url);
+    }
+  }
 
   return (
-    <Screen scroll>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: portfolio ? `${portfolio.name} — Portfolio` : 'Developer Portfolio',
-        }}
-      />
+    <Screen scroll maxWidth={1120}>
+      <Stack.Screen options={{ headerShown: false }} />
 
-      {isLoading ? <ActivityIndicator color={colors.primary} /> : null}
-      {error ? <Text style={styles.error}>Portfolio not found.</Text> : null}
+      {/* Top Breadcrumb & Owner Action Bar */}
+      <View style={styles.topBar} {...(Platform.OS === 'web' ? ({ dataSet: { printHide: 'true' } } as object) : {})}>
+        <View style={styles.breadcrumbRow}>
+          <Pressable
+            onPress={handleBack}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            style={(state) => [styles.backBtn, isHovered(state) && styles.iconBtnHover]}
+          >
+            <Icon name="chevronLeft" size={16} color={colors.textSecondary} />
+          </Pressable>
+          <Text style={styles.brandText}>CodeArena</Text>
+          <Text style={styles.slash}>/</Text>
+          <Text style={styles.crumbMuted}>Public Portfolio</Text>
+          {handle ? (
+            <>
+              <Text style={styles.slash}>/</Text>
+              <Text style={styles.crumbActive}>@{handle}</Text>
+            </>
+          ) : null}
+        </View>
+
+        {isOwner ? (
+          <View style={styles.topRightActions}>
+            <Pressable
+              onPress={() => router.push('/(tabs)/profile' as never)}
+              accessibilityRole="button"
+              accessibilityLabel="Edit Portfolio"
+              style={(state) => [styles.editPill, isHovered(state) && styles.iconBtnHover]}
+            >
+              <MiniGlyph type="edit" size={13} color={colors.text} />
+              <Text style={styles.editPillText}>Edit Portfolio</Text>
+            </Pressable>
+            <Pressable
+              onPress={handleCopyShareLink}
+              accessibilityRole="button"
+              accessibilityLabel="Copy portfolio URL"
+              style={(state) => [styles.iconSquareBtn, isHovered(state) && styles.iconBtnHover]}
+            >
+              <MiniGlyph
+                type={copied ? 'check' : 'copy'}
+                size={14}
+                color={copied ? colors.success : colors.textSecondary}
+              />
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+
+      {isLoading ? (
+        <View style={styles.centerState}>
+          <ActivityIndicator color={colors.primary} size="large" />
+          <Text style={styles.metaText}>Loading developer portfolio...</Text>
+        </View>
+      ) : null}
+
+      {error || (!isLoading && !portfolio) ? (
+        <Card style={styles.errorCard}>
+          <Text style={styles.errorTitle}>Portfolio not found</Text>
+          <Text style={styles.metaText}>This portfolio link may be invalid or no longer public.</Text>
+          <Button label="Back to CodeArena" variant="secondary" size="sm" onPress={handleBack} />
+        </Card>
+      ) : null}
 
       {portfolio ? (
-        <>
-          <Card>
-            <View style={styles.headerRow}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={styles.name}>{portfolio.name}</Text>
-                <Text style={styles.meta}>
-                  Member since {new Date(portfolio.createdAt).toLocaleDateString()}
-                </Text>
-                {portfolio.bio ? <Text style={styles.bio}>{portfolio.bio}</Text> : null}
+        <View style={styles.content}>
+          {/* Hero Identity Banner */}
+          <Card style={styles.heroCard}>
+            <View style={[styles.heroInner, isDesktop && styles.heroInnerDesktop]}>
+              {/* Left: Avatar + Name + Handle + Social Links */}
+              <View style={styles.heroLeft}>
+                <View style={styles.avatarWrap}>
+                  <AvatarRing
+                    name={portfolio.name}
+                    avatarUrl={portfolio.avatarUrl}
+                    size={76}
+                    accent="emerald"
+                  />
+                  <View style={styles.onlineDot} />
+                </View>
+
+                <View style={styles.identityCol}>
+                  <Text style={styles.heroName} numberOfLines={1}>
+                    {portfolio.name}
+                  </Text>
+                  <Text style={styles.memberText}>Member since {memberSince}</Text>
+                  <View style={styles.badgesRow}>
+                    <View style={styles.handlePill}>
+                      <Text style={styles.handleText}>@{handle}</Text>
+                    </View>
+                    {portfolio.preferredLanguage ? (
+                      <Badge
+                        label={portfolio.preferredLanguage.toUpperCase()}
+                        tone="neutral"
+                        size="sm"
+                      />
+                    ) : null}
+                  </View>
+                  {portfolio.bio ? (
+                    <Text style={styles.bioText} numberOfLines={2}>
+                      {portfolio.bio}
+                    </Text>
+                  ) : null}
+
+                  <View style={styles.socialRow}>
+                    {portfolio.githubUrl ? (
+                      <Pressable
+                        onPress={() => handleOpenUrl(portfolio.githubUrl)}
+                        accessibilityRole="link"
+                        accessibilityLabel="Open GitHub profile"
+                        style={(state) => [styles.socialBtn, isHovered(state) && styles.iconBtnHover]}
+                      >
+                        <MiniGlyph type="github" size={14} color={colors.textSecondary} />
+                      </Pressable>
+                    ) : null}
+                    {portfolio.linkedinUrl ? (
+                      <Pressable
+                        onPress={() => handleOpenUrl(portfolio.linkedinUrl)}
+                        accessibilityRole="link"
+                        accessibilityLabel="Open LinkedIn profile"
+                        style={(state) => [styles.socialBtn, isHovered(state) && styles.iconBtnHover]}
+                      >
+                        <MiniGlyph type="linkedin" size={14} color={colors.textSecondary} />
+                      </Pressable>
+                    ) : null}
+                    <Pressable
+                      onPress={handleCopyShareLink}
+                      accessibilityRole="button"
+                      accessibilityLabel="Share portfolio link"
+                      style={(state) => [styles.socialBtn, isHovered(state) && styles.iconBtnHover]}
+                    >
+                      <MiniGlyph
+                        type={copied ? 'check' : 'share'}
+                        size={14}
+                        color={copied ? colors.success : colors.textSecondary}
+                      />
+                    </Pressable>
+                  </View>
+                </View>
               </View>
-              <View style={styles.ratingBox}>
-                <Text style={styles.ratingNumber}>{portfolio.rating}</Text>
-                <Badge label={portfolio.rankTitle} tone="warning" />
-                <Text style={styles.meta}>Max {portfolio.maxRating}</Text>
+
+              {/* Center: Copy & Export Actions */}
+              <View style={styles.heroCenterActions}>
+                <Pressable
+                  onPress={handleCopyShareLink}
+                  accessibilityRole="button"
+                  style={(state) => [styles.actionPill, isHovered(state) && styles.iconBtnHover]}
+                >
+                  <MiniGlyph
+                    type={copied ? 'check' : 'copy'}
+                    size={13}
+                    color={copied ? colors.success : colors.textSecondary}
+                  />
+                  <Text style={styles.actionPillText}>
+                    {copied ? 'Link Copied' : 'Copy Share Link'}
+                  </Text>
+                </Pressable>
+
+                {Platform.OS === 'web' ? (
+                  <Pressable
+                    onPress={handleExportPdf}
+                    accessibilityRole="button"
+                    style={(state) => [styles.actionPill, isHovered(state) && styles.iconBtnHover]}
+                  >
+                    <MiniGlyph type="pdf" size={13} color={colors.textSecondary} />
+                    <Text style={styles.actionPillText}>Export Resume PDF</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {/* Right: Rank Emblem + ELO + Sparkline */}
+              <View style={styles.heroRight}>
+                <View style={styles.rankCol}>
+                  <RankEmblem rankTitle={portfolio.rankTitle} size={52} />
+                  <Badge label={portfolio.rankTitle} tone="warning" size="sm" />
+                </View>
+                <View style={styles.eloCol}>
+                  <Text style={styles.eloBig}>{portfolio.rating}</Text>
+                  <Text style={styles.peakText}>Peak: {portfolio.maxRating}</Text>
+                  <EloSparkline
+                    rating={portfolio.rating}
+                    ratingHistory={portfolio.ratingHistory}
+                    width={96}
+                    height={26}
+                  />
+                </View>
               </View>
             </View>
           </Card>
 
-          <View style={styles.statsGrid}>
-            <Card style={styles.statCard}>
-              <Text style={styles.statVal}>{portfolio.stats.totalSolved}</Text>
-              <Text style={styles.meta}>Total Solved</Text>
+          {/* 3-Card KPI Stat Row */}
+          <View style={[styles.kpiRow, isDesktop && styles.kpiRowDesktop]}>
+            <Card style={styles.kpiCard}>
+              <View style={styles.kpiLeft}>
+                <View style={styles.kpiIconBox}>
+                  <Icon name="code" size={16} color={colors.textSecondary} />
+                </View>
+                <View>
+                  <Text style={styles.kpiValue}>{portfolio.stats.totalSolved}</Text>
+                  <Text style={styles.kpiLabel}>Total Solved</Text>
+                </View>
+              </View>
+              <KpiProgressRing value={portfolio.stats.totalSolved} max={100} />
             </Card>
-            <Card style={styles.statCard}>
-              <Text style={styles.statVal}>{portfolio.stats.acceptanceRate}%</Text>
-              <Text style={styles.meta}>Acceptance</Text>
+
+            <Card style={styles.kpiCard}>
+              <View style={styles.kpiLeft}>
+                <View style={styles.kpiIconBox}>
+                  <Icon name="target" size={16} color={colors.textSecondary} />
+                </View>
+                <View>
+                  <Text style={styles.kpiValue}>{portfolio.stats.acceptanceRate}%</Text>
+                  <Text style={styles.kpiLabel}>Acceptance</Text>
+                </View>
+              </View>
+              <KpiRadialTicks percent={portfolio.stats.acceptanceRate} />
             </Card>
-            <Card style={styles.statCard}>
-              <Text style={styles.statVal}>{portfolio.stats.currentStreak}d</Text>
-              <Text style={styles.meta}>Streak</Text>
+
+            <Card style={styles.kpiCard}>
+              <View style={styles.kpiLeft}>
+                <View style={styles.kpiIconBox}>
+                  <Icon name="flame" size={16} color={colors.textSecondary} />
+                </View>
+                <View>
+                  <Text style={styles.kpiValue}>{portfolio.stats.currentStreak}d</Text>
+                  <Text style={styles.kpiLabel}>Current Streak</Text>
+                </View>
+              </View>
+              <KpiFlameGauge streak={portfolio.stats.currentStreak} />
             </Card>
           </View>
 
-          <Card>
-            <Text style={styles.sectionTitle}>Difficulty Breakdown</Text>
-            <Text style={styles.meta}>
-              Easy: {portfolio.stats.easySolved} · Medium: {portfolio.stats.mediumSolved} · Hard:{' '}
-              {portfolio.stats.hardSolved}
-            </Text>
-          </Card>
-
-          <Card>
-            <Text style={styles.sectionTitle}>Contest ELO Rating History</Text>
-            {portfolio.ratingHistory.length === 0 ? (
-              <Text style={styles.meta}>No rated contests completed yet.</Text>
-            ) : (
-              portfolio.ratingHistory.map((entry) => (
-                <View key={entry.contestId} style={styles.historyRow}>
-                  <Text style={styles.historyTitle}>{entry.contestTitle}</Text>
-                  <Text
-                    style={{
-                      color: entry.ratingDelta >= 0 ? colors.success : colors.danger,
-                      fontWeight: '700',
-                    }}
-                  >
-                    {entry.ratingBefore} → {entry.ratingAfter} (
-                    {entry.ratingDelta >= 0 ? `+${entry.ratingDelta}` : entry.ratingDelta})
-                  </Text>
-                </View>
-              ))
-            )}
-          </Card>
-
-          <Card>
-            <Text style={styles.sectionTitle}>12-Week Activity Heatmap</Text>
-            <View style={styles.heatmapGrid}>
-              {last84Days.map((cell) => (
-                <View
-                  key={cell.date}
-                  style={[styles.heatCell, { backgroundColor: heatColor(cell.count) }]}
-                />
-              ))}
+          {/* Asymmetric 2-Column Bento (~38% Left / ~62% Right) */}
+          <View style={[styles.bentoGrid, isDesktop && styles.bentoGridDesktop]}>
+            <View style={[isDesktop ? styles.bentoLeft : styles.fullCol, styles.stackCol]}>
+              <DifficultyDonutCard
+                easy={portfolio.stats.easySolved}
+                medium={portfolio.stats.mediumSolved}
+                hard={portfolio.stats.hardSolved}
+                totalSolved={portfolio.stats.totalSolved}
+              />
+              <MetallicAchievementsCard achievements={portfolio.achievements} />
             </View>
-          </Card>
 
-          <Card>
-            <Text style={styles.sectionTitle}>Unlocked Achievements</Text>
-            <View style={styles.achGrid}>
-              {portfolio.achievements
-                .filter((a) => Boolean(a.unlockedAt))
-                .map((ach) => (
-                  <View key={ach.id} style={styles.achItem}>
-                    <Text style={styles.achIcon}>{ach.icon}</Text>
-                    <Text style={styles.achTitle}>{ach.title}</Text>
-                  </View>
-                ))}
-              {portfolio.achievements.filter((a) => Boolean(a.unlockedAt)).length === 0 ? (
-                <Text style={styles.meta}>No badges unlocked yet.</Text>
-              ) : null}
+            <View style={[isDesktop ? styles.bentoRight : styles.fullCol, styles.stackCol]}>
+              <EloRatingChartCard
+                rating={portfolio.rating}
+                ratingHistory={portfolio.ratingHistory}
+              />
+              <PortfolioHeatmapCard activity={portfolio.activity} />
             </View>
-          </Card>
-        </>
+          </View>
+        </View>
       ) : null}
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  headerRow: {
+  topBar: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.md,
+    gap: spacing.sm,
+    flexWrap: 'wrap',
+    marginBottom: 2,
   },
-  name: {
+  breadcrumbRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  backBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  brandText: {
     color: colors.text,
-    fontSize: 24,
-    fontWeight: '800',
+    fontSize: 13.5,
+    fontWeight: '700',
   },
-  bio: {
-    color: colors.text,
-    fontSize: 14,
-    marginTop: 4,
-  },
-  meta: {
+  slash: {
     color: colors.textMuted,
     fontSize: 13,
   },
-  ratingBox: {
+  crumbMuted: {
+    color: colors.textSecondary,
+    fontSize: 13,
+  },
+  crumbActive: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  topRightActions: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceAlt,
-    padding: spacing.md,
-    borderRadius: radius.md,
+    gap: 8,
+  },
+  editPill: {
+    height: 32,
+    borderRadius: radius.full,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.borderBright,
-    gap: 4,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
   },
-  ratingNumber: {
-    color: colors.warning,
-    fontSize: 24,
-    fontWeight: '800',
+  editPillText: {
+    color: colors.text,
+    fontSize: 12.5,
+    fontWeight: '600',
   },
-  statsGrid: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  statCard: {
-    flex: 1,
+  iconSquareBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
   },
-  statVal: {
-    color: colors.text,
-    fontSize: 20,
-    fontWeight: '800',
+  iconBtnHover: {
+    backgroundColor: colors.surfaceElevated,
+    borderColor: colors.borderBright,
   },
-  sectionTitle: {
-    color: colors.text,
+  centerState: {
+    paddingVertical: 48,
+    alignItems: 'center',
+    gap: 10,
+  },
+  errorCard: {
+    alignItems: 'flex-start',
+    gap: 10,
+    padding: 20,
+  },
+  errorTitle: {
+    color: colors.danger,
     fontSize: 16,
     fontWeight: '700',
   },
-  historyRow: {
+  metaText: {
+    color: colors.textMuted,
+    fontSize: 13,
+  },
+  content: {
+    gap: 12,
+  },
+  heroCard: {
+    padding: 20,
+    ...(Platform.OS === 'web'
+      ? ({
+          backgroundImage:
+            'radial-gradient(480px 180px at 8% 100%, rgba(245,158,11,0.09), transparent 70%), radial-gradient(520px 200px at 94% 100%, rgba(16,185,129,0.11), transparent 70%)',
+        } as object)
+      : {}),
+  },
+  heroInner: {
+    gap: 18,
+  },
+  heroInnerDesktop: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
   },
-  historyTitle: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  heatmapGrid: {
+  heroLeft: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 4,
+    alignItems: 'center',
+    gap: 16,
+    flexShrink: 1,
+    minWidth: 230,
   },
-  heatCell: {
+  avatarWrap: {
+    position: 'relative',
+  },
+  onlineDot: {
+    position: 'absolute',
+    right: 3,
+    bottom: 3,
     width: 14,
     height: 14,
-    borderRadius: 3,
+    borderRadius: 7,
+    backgroundColor: colors.success,
+    borderWidth: 2.5,
+    borderColor: colors.surface,
   },
-  achGrid: {
+  identityCol: {
+    gap: 4,
+    flexShrink: 1,
+  },
+  heroName: {
+    color: colors.text,
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  memberText: {
+    color: colors.textMuted,
+    fontSize: 12,
+  },
+  badgesRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     flexWrap: 'wrap',
-    gap: spacing.sm,
+    gap: 6,
+    marginTop: 2,
   },
-  achItem: {
+  handlePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radius.full,
     backgroundColor: colors.surfaceAlt,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  handleText: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  bioText: {
+    color: colors.textSecondary,
+    fontSize: 12.5,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  socialRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  socialBtn: {
+    width: 28,
+    height: 28,
     borderRadius: radius.md,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  heroCenterActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    flexShrink: 0,
+  },
+  actionPill: {
+    height: 36,
+    paddingHorizontal: 13,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.borderBright,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  actionPillText: {
+    color: colors.text,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  heroRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    flexShrink: 0,
+  },
+  rankCol: {
     alignItems: 'center',
     gap: 4,
   },
-  achIcon: {
-    fontSize: 22,
+  eloCol: {
+    alignItems: 'flex-end',
+    gap: 2,
   },
-  achTitle: {
+  eloBig: {
+    color: colors.warning,
+    fontSize: 28,
+    fontWeight: '800',
+    letterSpacing: -0.6,
+    fontVariant: ['tabular-nums'],
+    lineHeight: 30,
+  },
+  peakText: {
+    color: colors.textMuted,
+    fontSize: 11.5,
+    marginBottom: 4,
+    fontVariant: ['tabular-nums'],
+  },
+  kpiRow: {
+    gap: 12,
+  },
+  kpiRowDesktop: {
+    flexDirection: 'row',
+  },
+  kpiCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+  },
+  kpiLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  kpiIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  kpiValue: {
     color: colors.text,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+    fontVariant: ['tabular-nums'],
   },
-  error: {
-    color: colors.danger,
-    fontSize: 14,
+  kpiLabel: {
+    color: colors.textMuted,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  bentoGrid: {
+    gap: 12,
+  },
+  bentoGridDesktop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  bentoLeft: {
+    flex: 38,
+  },
+  bentoRight: {
+    flex: 62,
+  },
+  fullCol: {
+    width: '100%',
+  },
+  stackCol: {
+    gap: 12,
   },
 });

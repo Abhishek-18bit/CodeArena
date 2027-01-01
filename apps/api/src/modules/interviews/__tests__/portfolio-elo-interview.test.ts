@@ -86,6 +86,9 @@ describe('Portfolio, ELO Ratings & Live Interview Rooms', () => {
       name: 'Alice Coder',
       bio: 'Systems & Algorithms',
       avatarUrl: null,
+      githubUrl: 'https://github.com/alice',
+      linkedinUrl: 'https://linkedin.com/in/alice',
+      preferredLanguage: 'typescript',
       rating: 1640,
       maxRating: 1680,
       emailVerifiedAt: null,
@@ -129,6 +132,9 @@ describe('Portfolio, ELO Ratings & Live Interview Rooms', () => {
     expect(res.body.data.rankTitle).toBe('Expert');
     expect(res.body.data.rating).toBe(1640);
     expect(res.body.data.ratingHistory).toHaveLength(1);
+    expect(res.body.data.githubUrl).toBe('https://github.com/alice');
+    expect(res.body.data.linkedinUrl).toBe('https://linkedin.com/in/alice');
+    expect(res.body.data.preferredLanguage).toBe('typescript');
     expect(res.body.data.email).toBeUndefined();
   });
 
