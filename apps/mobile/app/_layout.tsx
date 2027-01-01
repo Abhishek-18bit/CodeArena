@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { AppShell } from '../src/components/layout/AppShell';
 import { useAuthStore } from '../src/stores/auth.store';
+import { installWebScrollbarStyles } from '../src/theme/scrollbar';
 import { colors } from '../src/theme/tokens';
 
 function AuthGate() {
@@ -73,6 +74,10 @@ function AuthGate() {
 
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient());
+
+  useEffect(() => {
+    installWebScrollbarStyles();
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
