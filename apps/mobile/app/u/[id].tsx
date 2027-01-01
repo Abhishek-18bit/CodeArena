@@ -1,3 +1,4 @@
+import { RoleName } from '@codearena/shared-types';
 import { useQuery } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -11,6 +12,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { EducatorPortfolioView } from '../../src/components/portfolio/EducatorPortfolioView';
 import {
   DifficultyDonutCard,
   EloRatingChartCard,
@@ -75,6 +77,15 @@ export default function PublicPortfolioScreen() {
 
   const portfolio = data?.data;
   const isOwner = Boolean(authUser?.id && portfolio?.id && authUser.id === portfolio.id);
+  const isEducator = Boolean(
+    portfolio?.educator &&
+      portfolio.roles.some(
+        (r) =>
+          r === RoleName.TEACHER ||
+          r === RoleName.INSTITUTION_ADMIN ||
+          r === RoleName.PLATFORM_ADMIN,
+      ),
+  );
   const handle = portfolio ? deriveHandle(portfolio.name, portfolio.id) : '';
   const memberSince = portfolio
     ? new Date(portfolio.createdAt).toLocaleDateString('en-US', {
@@ -135,7 +146,9 @@ export default function PublicPortfolioScreen() {
           </Pressable>
           <Text style={styles.brandText}>CodeArena</Text>
           <Text style={styles.slash}>/</Text>
-          <Text style={styles.crumbMuted}>Public Portfolio</Text>
+          <Text style={styles.crumbMuted}>
+            {isEducator ? 'Public Educator Portfolio' : 'Public Portfolio'}
+          </Text>
           {handle ? (
             <>
               <Text style={styles.slash}>/</Text>
@@ -186,7 +199,23 @@ export default function PublicPortfolioScreen() {
         </Card>
       ) : null}
 
-      {portfolio ? (
+      {portfolio && isEducator && portfolio.educator ? (
+        <EducatorPortfolioView
+          portfolio={portfolio}
+          educator={portfolio.educator}
+          handle={handle}
+          memberSince={memberSince}
+          isDesktop={isDesktop}
+          copied={copied}
+          onCopyShareLink={handleCopyShareLink}
+          onExportPdf={handleExportPdf}
+          onOpenUrl={handleOpenUrl}
+          onOpenClassrooms={() => router.push('/classrooms' as never)}
+          onOpenClassroom={(classroomId) => router.push(`/classrooms/${classroomId}` as never)}
+        />
+      ) : null}
+
+      {portfolio && !isEducator ? (
         <View style={styles.content}>
           {/* Hero Identity Banner */}
           <Card style={styles.heroCard}>

@@ -626,6 +626,51 @@ export interface RatingHistoryEntry {
   endedAt: string;
 }
 
+export interface PublicEducatorClassroom {
+  id: string;
+  name: string;
+  section: string;
+  description: string;
+  studentCount: number;
+  assignmentCount: number;
+  requiresApproval: boolean;
+}
+
+export interface PublicEducatorDomain {
+  name: string;
+  slug: string;
+  count: number;
+  percent: number;
+}
+
+export interface PublicEducatorMilestone {
+  code: string;
+  title: string;
+  description: string;
+  unlocked: boolean;
+}
+
+export interface PublicEducatorSummary {
+  studentsTaught: number;
+  activeClassroomsCount: number;
+  assignmentsCount: number;
+  notesCount: number;
+  announcementsCount: number;
+  reviewsCompleted: number;
+  interviewsHosted: number;
+  classrooms: PublicEducatorClassroom[];
+  assignedDifficulty: {
+    total: number;
+    easy: number;
+    medium: number;
+    hard: number;
+  };
+  teachingDomains: PublicEducatorDomain[];
+  studentAcceptanceRate: number;
+  educatorMilestones: PublicEducatorMilestone[];
+  educatorActivity: DailyActivityItem[];
+}
+
 export interface PublicPortfolioData {
   id: string;
   name: string;
@@ -643,6 +688,7 @@ export interface PublicPortfolioData {
   ratingHistory: RatingHistoryEntry[];
   activity: DailyActivityItem[];
   achievements: AchievementItem[];
+  educator?: PublicEducatorSummary;
 }
 
 export interface SkillMatrixRow {

@@ -21,6 +21,8 @@ vi.mock('../../users/users.repository.js', () => ({
     findById: vi.fn(),
     updateById: vi.fn(),
     getRatingHistory: vi.fn(),
+    getEducatorStatsRaw: vi.fn(),
+    getSubmissionCountsForProblemsAndStudents: vi.fn(),
   },
 }));
 
@@ -135,7 +137,106 @@ describe('Portfolio, ELO Ratings & Live Interview Rooms', () => {
     expect(res.body.data.githubUrl).toBe('https://github.com/alice');
     expect(res.body.data.linkedinUrl).toBe('https://linkedin.com/in/alice');
     expect(res.body.data.preferredLanguage).toBe('typescript');
+    expect(res.body.data.educator).toBeUndefined();
     expect(res.body.data.email).toBeUndefined();
+  });
+
+  it('serves educator portfolio stats without leaking email or classroom joinCode', async () => {
+    vi.mocked(usersRepository.findById).mockResolvedValue({
+      id: hostId,
+      email: 'prof@university.edu',
+      passwordHash: 'hash',
+      name: 'Prof. Sharma',
+      bio: 'Algorithms & Competitive Programming',
+      avatarUrl: null,
+      githubUrl: 'https://github.com/profsharma',
+      linkedinUrl: null,
+      preferredLanguage: 'cpp',
+      rating: 1700,
+      maxRating: 1750,
+      emailVerifiedAt: new Date(),
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      userRoles: [
+        { role: { id: 'r2', name: RoleName.TEACHER, createdAt: new Date(), updatedAt: new Date() } },
+      ],
+    } as never);
+
+    vi.mocked(analyticsService.getDashboard).mockResolvedValue({
+      totalSolved: 15,
+      easySolved: 10,
+      mediumSolved: 5,
+      hardSolved: 0,
+      totalSubmissions: 20,
+      acceptedSubmissions: 15,
+      acceptanceRate: 75,
+      currentStreak: 2,
+      longestStreak: 4,
+    });
+    vi.mocked(analyticsService.getActivity).mockResolvedValue([]);
+    vi.mocked(analyticsService.getAchievements).mockResolvedValue([]);
+    vi.mocked(usersRepository.getRatingHistory).mockResolvedValue([]);
+    vi.mocked(usersRepository.getEducatorStatsRaw).mockResolvedValue({
+      classrooms: [
+        {
+          id: 'cls-1',
+          name: 'CS-301 DSA',
+          section: 'A',
+          description: 'Core algorithms lab',
+          requiresApproval: true,
+          createdAt: new Date('2026-03-01T00:00:00.000Z'),
+          members: [{ studentId: 's-1' }, { studentId: 's-2' }],
+          assignments: [
+            {
+              problemId: 'p-1',
+              createdAt: new Date('2026-03-02T00:00:00.000Z'),
+              problem: {
+                id: 'p-1',
+                difficulty: 'MEDIUM',
+                problemTags: [{ tag: { name: 'Graphs', slug: 'graphs' } }],
+              },
+            },
+          ],
+          _count: { notes: 2, announcements: 1 },
+        },
+      ],
+      notesCount: 2,
+      announcementsCount: 1,
+      reviewsCount: 4,
+      interviewsCount: 1,
+      activityDates: [new Date('2026-03-02T00:00:00.000Z')],
+    } as never);
+    vi.mocked(usersRepository.getSubmissionCountsForProblemsAndStudents).mockResolvedValue({
+      total: 10,
+      accepted: 7,
+    });
+
+    const res = await request(app).get(`/api/v1/users/${hostId}/portfolio`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.email).toBeUndefined();
+    expect(res.body.data.educator).toBeDefined();
+    expect(res.body.data.educator.studentsTaught).toBe(2);
+    expect(res.body.data.educator.activeClassroomsCount).toBe(1);
+    expect(res.body.data.educator.assignmentsCount).toBe(1);
+    expect(res.body.data.educator.notesCount).toBe(2);
+    expect(res.body.data.educator.reviewsCompleted).toBe(4);
+    expect(res.body.data.educator.interviewsHosted).toBe(1);
+    expect(res.body.data.educator.studentAcceptanceRate).toBe(70);
+    expect(res.body.data.educator.assignedDifficulty).toEqual({
+      total: 1,
+      easy: 0,
+      medium: 1,
+      hard: 0,
+    });
+    expect(res.body.data.educator.teachingDomains[0]).toEqual({
+      name: 'Graphs',
+      slug: 'graphs',
+      count: 1,
+      percent: 100,
+    });
+    expect(res.body.data.educator.classrooms[0].joinCode).toBeUndefined();
+    expect(res.body.data.educator.classrooms[0].isJoinLocked).toBeUndefined();
   });
 
   it('computes and applies pairwise ELO rating deltas when contest ends', async () => {
