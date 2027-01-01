@@ -2,7 +2,7 @@ import { ApiClientError } from '@codearena/api-client';
 import type { NoteAttachment } from '@codearena/shared-types';
 import { ALLOWED_NOTE_MIME_TYPES, MAX_NOTE_ATTACHMENT_BYTES } from '@codearena/validation';
 import { type ChangeEvent, type DragEvent, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { apiClient } from '../../lib/api';
 import { colors, radius, spacing } from '../../theme/tokens';
 import { Badge } from '../ui/Badge';
@@ -446,7 +446,12 @@ export function NoteAttachmentList({
       const { downloadUrl, fileName, mimeType } = res.data;
 
       if (mode === 'preview' && INLINE_PREVIEW_MIMES.has(mimeType.toLowerCase())) {
-        setPreview({ fileName, mimeType, url: downloadUrl });
+        if (Platform.OS === 'web') {
+          setPreview({ fileName, mimeType, url: downloadUrl });
+        } else {
+          await Linking.openURL(downloadUrl);
+          onNotice(`Opening ${fileName}`);
+        }
         return;
       }
 
@@ -461,7 +466,8 @@ export function NoteAttachmentList({
         link.remove();
         onNotice(`Opening ${fileName}`);
       } else {
-        onNotice(`Download link valid for ${res.data.expiresInSeconds}s`);
+        await Linking.openURL(downloadUrl);
+        onNotice(`Downloading ${fileName}...`);
       }
     } catch (err) {
       if (isStorageUnconfiguredError(err)) {
