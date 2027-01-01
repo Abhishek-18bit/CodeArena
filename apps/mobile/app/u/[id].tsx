@@ -163,7 +163,7 @@ export default function PublicPortfolioScreen() {
         {isOwner ? (
           <View style={styles.topRightActions}>
             <Pressable
-              onPress={() => router.push('/(tabs)/profile' as never)}
+              onPress={() => router.navigate('/profile' as never)}
               accessibilityRole="button"
               accessibilityLabel="Edit Portfolio"
               style={(state) => [styles.editPill, isHovered(state) && styles.iconBtnHover]}

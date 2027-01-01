@@ -281,9 +281,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       title: 'ACCOUNT',
       items: [
         { label: 'Notifications', icon: 'bell', path: '/notifications' },
-        { label: 'Profile', icon: 'user', path: '/(tabs)/profile' },
+        { label: 'Profile', icon: 'user', path: '/profile' },
         ...(user?.id
-          ? [{ label: 'Public Portfolio', icon: 'globe' as const, path: `/u/${user.id}` }]
+          ? [
+              {
+                label: 'Public Portfolio',
+                icon: 'globe' as const,
+                path: `/u/${user.handle || user.id}`,
+              },
+            ]
           : []),
       ],
     },
@@ -422,7 +428,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {user ? (
             <View style={styles.profileDock}>
               <Pressable
-                onPress={() => router.navigate('/(tabs)/profile' as never)}
+                onPress={() => router.navigate('/profile' as never)}
                 accessibilityRole="button"
                 accessibilityLabel={`${user.name} Profile`}
                 {...(Platform.OS === 'web'

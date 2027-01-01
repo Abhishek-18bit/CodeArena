@@ -515,9 +515,9 @@ export function HandleClaimCard({
     }
   }
 
-  const hostPrefix =
+  const fullPreviewBase =
     Platform.OS === 'web' && typeof window !== 'undefined'
-      ? `${window.location.host}/u/`
+      ? `${window.location.origin}/u/`
       : '/u/';
 
   let pillLabel: string | null = null;
@@ -554,13 +554,11 @@ export function HandleClaimCard({
       </View>
 
       <View style={styles.handleInputWrap}>
-        <Text style={styles.handlePrefix} numberOfLines={1}>
-          {hostPrefix}
-        </Text>
+        <Text style={styles.handlePrefix}>/u/</Text>
         <TextInput
           value={rawInput}
           onChangeText={(text) => setRawInput(text.toLowerCase().replace(/\s+/g, ''))}
-          placeholder="abhishek"
+          placeholder="your-handle"
           placeholderTextColor={colors.textMuted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -569,6 +567,12 @@ export function HandleClaimCard({
           style={styles.handleInput}
         />
       </View>
+
+      <Text style={styles.metaText} numberOfLines={1}>
+        {normalized
+          ? `Link: ${fullPreviewBase}${normalized}`
+          : 'Type 3–20 letters, numbers, _ or - above to check availability.'}
+      </Text>
 
       {errorMsg ? <Text style={styles.handleError}>{errorMsg}</Text> : null}
 
