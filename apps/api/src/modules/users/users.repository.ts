@@ -13,6 +13,37 @@ export const usersRepository = {
     });
   },
 
+  findByHandle(handle: string) {
+    return prisma.user.findFirst({
+      where: {
+        handle: {
+          equals: handle.trim().toLowerCase(),
+          mode: 'insensitive',
+        },
+      },
+      include: {
+        userRoles: {
+          include: { role: true },
+        },
+      },
+    });
+  },
+
+  updateHandleById(userId: string, handle: string, updatedAt: Date) {
+    return prisma.user.update({
+      where: { id: userId },
+      data: {
+        handle: handle.trim().toLowerCase(),
+        handleUpdatedAt: updatedAt,
+      },
+      include: {
+        userRoles: {
+          include: { role: true },
+        },
+      },
+    });
+  },
+
   updateById(userId: string, data: UpdateProfileInput) {
     return prisma.user.update({
       where: { id: userId },

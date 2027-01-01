@@ -33,6 +33,7 @@ import type {
   DiscussionItem,
   DuelRoom,
   GeneratedTestCase,
+  HandleAvailabilityResponse,
   InterviewRoomData,
   Language,
   NotificationItem,
@@ -196,9 +197,20 @@ export function createApiClient(config: ApiClientConfig) {
           method: 'PATCH',
           body: JSON.stringify(input),
         }),
+      checkHandle: (handle: string) =>
+        request<HandleAvailabilityResponse>(
+          `/api/v1/users/check-handle?handle=${encodeURIComponent(handle)}`,
+        ),
+      updateHandle: (handle: string) =>
+        request<UserProfile>('/api/v1/users/me/handle', {
+          method: 'PATCH',
+          body: JSON.stringify({ handle }),
+        }),
       getStats: (userId: string) => request<UserStats>(`/api/v1/users/${userId}/stats`),
-      getPortfolio: (userId: string) =>
-        request<PublicPortfolioData>(`/api/v1/users/${userId}/portfolio`),
+      getPortfolio: (idOrHandle: string) =>
+        request<PublicPortfolioData>(
+          `/api/v1/users/${encodeURIComponent(idOrHandle)}/portfolio`,
+        ),
     },
     problems: {
       list: (query?: {

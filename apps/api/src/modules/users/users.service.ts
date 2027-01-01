@@ -1,9 +1,12 @@
 import {
   RoleName,
   type DailyActivityItem,
+  type HandleAvailabilityResponse,
   type PublicEducatorMilestone,
   type PublicEducatorSummary,
 } from '@codearena/shared-types';
+import { HANDLE_REGEX, RESERVED_HANDLES, UUID_REGEX } from '@codearena/validation';
+import { Prisma } from '@prisma/client';
 import { AppError } from '../../shared/errors.js';
 import { analyticsService } from '../analytics/analytics.service.js';
 import { usersRepository } from './users.repository.js';
@@ -18,10 +21,15 @@ function computeRankTitle(rating: number): string {
   return 'Newbie';
 }
 
+const HANDLE_COOLDOWN_DAYS = 30;
+const HANDLE_COOLDOWN_MS = HANDLE_COOLDOWN_DAYS * 86_400_000;
+
 function formatUserProfile(user: {
   id: string;
   email: string;
   name: string;
+  handle?: string | null;
+  handleUpdatedAt?: Date | null;
   bio: string | null;
   avatarUrl: string | null;
   githubUrl?: string | null;
@@ -38,6 +46,8 @@ function formatUserProfile(user: {
     id: user.id,
     email: user.email,
     name: user.name,
+    handle: user.handle ?? null,
+    handleUpdatedAt: user.handleUpdatedAt ? user.handleUpdatedAt.toISOString() : null,
     bio: user.bio,
     avatarUrl: user.avatarUrl,
     githubUrl: user.githubUrl ?? null,
@@ -214,6 +224,67 @@ export const usersService = {
     return formatUserProfile(user);
   },
 
+  async checkHandle(
+    rawHandle: string,
+    currentUserId?: string,
+  ): Promise<HandleAvailabilityResponse> {
+    const handle = rawHandle.trim().toLowerCase();
+    if (!HANDLE_REGEX.test(handle) || UUID_REGEX.test(handle)) {
+      return { handle, available: false, reason: 'INVALID_FORMAT' };
+    }
+    if (RESERVED_HANDLES.has(handle)) {
+      return { handle, available: false, reason: 'RESERVED' };
+    }
+
+    const existing = await usersRepository.findByHandle(handle);
+    if (existing) {
+      if (currentUserId && existing.id === currentUserId) {
+        return { handle, available: false, reason: 'SAME_AS_CURRENT' };
+      }
+      return { handle, available: false, reason: 'TAKEN' };
+    }
+
+    return { handle, available: true };
+  },
+
+  async updateHandle(userId: string, rawHandle: string) {
+    const handle = rawHandle.trim().toLowerCase();
+    const user = await usersRepository.findById(userId);
+    if (!user) {
+      throw new AppError(404, 'NOT_FOUND', 'User not found');
+    }
+
+    if (user.handle?.toLowerCase() === handle) {
+      return formatUserProfile(user);
+    }
+
+    if (user.handleUpdatedAt) {
+      const nextEligibleMs = user.handleUpdatedAt.getTime() + HANDLE_COOLDOWN_MS;
+      const nowMs = Date.now();
+      if (nowMs < nextEligibleMs) {
+        const remainingDays = Math.ceil((nextEligibleMs - nowMs) / 86_400_000);
+        throw new AppError(
+          429,
+          'RATE_LIMITED',
+          `You can change your handle again in ${remainingDays} day${remainingDays === 1 ? '' : 's'}.`,
+        );
+      }
+    }
+
+    try {
+      const updated = await usersRepository.updateHandleById(userId, handle, new Date());
+      return formatUserProfile(updated);
+    } catch (err) {
+      const isUniqueViolation =
+        (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') ||
+        (typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2002');
+      if (isUniqueViolation) {
+        throw new AppError(409, 'CONFLICT', 'This handle is already taken');
+      }
+      throw err;
+    }
+  },
+
   async getPublicProfile(userId: string) {
     const user = await usersRepository.findById(userId);
     if (!user) {
@@ -222,6 +293,7 @@ export const usersService = {
 
     return {
       id: user.id,
+      handle: user.handle ?? null,
       name: user.name,
       bio: user.bio,
       avatarUrl: user.avatarUrl,
@@ -249,8 +321,11 @@ export const usersService = {
     };
   },
 
-  async getPortfolio(userId: string) {
-    const user = await usersRepository.findById(userId);
+  async getPortfolio(idOrHandle: string) {
+    const target = idOrHandle.trim();
+    const user = UUID_REGEX.test(target)
+      ? await usersRepository.findById(target)
+      : await usersRepository.findByHandle(target.toLowerCase());
     if (!user) {
       throw new AppError(404, 'NOT_FOUND', 'User not found');
     }
@@ -269,6 +344,7 @@ export const usersService = {
 
     return {
       id: user.id,
+      handle: user.handle ?? null,
       name: user.name,
       bio: user.bio,
       avatarUrl: user.avatarUrl,

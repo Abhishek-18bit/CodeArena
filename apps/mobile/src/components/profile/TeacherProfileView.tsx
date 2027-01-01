@@ -19,6 +19,7 @@ import {
   AchievementsGridCard,
   ActivityHeatmapCard,
   AvatarRing,
+  HandleClaimCard,
   LanguagePills,
   SubtleSignOutButton,
 } from './ProfileVisuals';
@@ -44,6 +45,7 @@ interface TeacherProfileViewProps {
   statusMsg: string | null;
   errorMsg: string | null;
   onSave: () => void;
+  onHandleUpdated: (updated: UserProfile, msg: string) => void;
   onLogout: () => void;
   onLogoutAll: () => void;
   onOpenPortfolio: () => void;
@@ -72,6 +74,7 @@ export function TeacherProfileView({
   statusMsg,
   errorMsg,
   onSave,
+  onHandleUpdated,
   onLogout,
   onLogoutAll,
   onOpenPortfolio,
@@ -99,10 +102,11 @@ export function TeacherProfileView({
   const totalAssignments = activeList.reduce((acc, c) => acc + c.assignmentCount, 0);
   const totalPending = activeList.reduce((acc, c) => acc + (c.pendingCount ?? 0), 0);
 
+  const portfolioSlug = user.handle || user.id;
   const portfolioUrl =
     Platform.OS === 'web' && typeof window !== 'undefined'
-      ? `${window.location.origin}/u/${user.id}`
-      : `/u/${user.id}`;
+      ? `${window.location.origin}/u/${portfolioSlug}`
+      : `/u/${portfolioSlug}`;
 
   return (
     <View style={styles.root}>
@@ -359,6 +363,8 @@ export function TeacherProfileView({
                   </View>
                 </View>
               </View>
+
+              <HandleClaimCard user={user} onHandleUpdated={onHandleUpdated} />
 
               <View style={[styles.twoColFields, isDesktop && styles.twoColFieldsDesktop]}>
                 <View style={styles.fieldFlex}>

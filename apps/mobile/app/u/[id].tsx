@@ -86,7 +86,9 @@ export default function PublicPortfolioScreen() {
           r === RoleName.PLATFORM_ADMIN,
       ),
   );
-  const handle = portfolio ? deriveHandle(portfolio.name, portfolio.id) : '';
+  const handle = portfolio
+    ? portfolio.handle || deriveHandle(portfolio.name, portfolio.id)
+    : '';
   const memberSince = portfolio
     ? new Date(portfolio.createdAt).toLocaleDateString('en-US', {
         month: 'short',
@@ -104,8 +106,9 @@ export default function PublicPortfolioScreen() {
 
   function handleCopyShareLink() {
     if (!portfolio?.id) return;
+    const slug = portfolio.handle || portfolio.id;
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.navigator?.clipboard) {
-      const shareUrl = `${window.location.origin}/u/${portfolio.id}`;
+      const shareUrl = `${window.location.origin}/u/${slug}`;
       void window.navigator.clipboard.writeText(shareUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);

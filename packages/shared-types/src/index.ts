@@ -113,6 +113,8 @@ export interface UserProfile {
   id: string;
   email: string;
   name: string;
+  handle?: string | null;
+  handleUpdatedAt?: string | null;
   bio: string | null;
   avatarUrl: string | null;
   githubUrl?: string | null;
@@ -671,8 +673,21 @@ export interface PublicEducatorSummary {
   educatorActivity: DailyActivityItem[];
 }
 
+export type HandleUnavailableReason =
+  | 'INVALID_FORMAT'
+  | 'RESERVED'
+  | 'TAKEN'
+  | 'SAME_AS_CURRENT';
+
+export interface HandleAvailabilityResponse {
+  handle: string;
+  available: boolean;
+  reason?: HandleUnavailableReason;
+}
+
 export interface PublicPortfolioData {
   id: string;
+  handle?: string | null;
   name: string;
   bio: string | null;
   avatarUrl: string | null;

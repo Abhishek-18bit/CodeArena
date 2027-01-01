@@ -60,6 +60,8 @@ function sanitizeUser(user: {
   id: string;
   email: string;
   name: string;
+  handle?: string | null;
+  handleUpdatedAt?: Date | null;
   bio: string | null;
   avatarUrl: string | null;
   githubUrl?: string | null;
@@ -74,6 +76,8 @@ function sanitizeUser(user: {
     id: user.id,
     email: user.email,
     name: user.name,
+    handle: user.handle ?? null,
+    handleUpdatedAt: user.handleUpdatedAt ? user.handleUpdatedAt.toISOString() : null,
     bio: user.bio,
     avatarUrl: user.avatarUrl,
     githubUrl: user.githubUrl ?? null,

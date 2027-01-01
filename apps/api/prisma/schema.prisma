@@ -68,6 +68,8 @@ model User {
   canonicalEmail  String    @unique @map("canonical_email")
   passwordHash    String    @map("password_hash")
   name              String
+  handle            String?   @unique
+  handleUpdatedAt   DateTime? @map("handle_updated_at") @db.Timestamptz
   bio               String?
   avatarUrl         String?   @map("avatar_url")
   githubUrl         String?   @map("github_url")

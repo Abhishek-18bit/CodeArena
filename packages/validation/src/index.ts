@@ -453,6 +453,59 @@ const optionalHttpUrlSchema = z
     return val.trim();
   });
 
+export const HANDLE_REGEX = /^[a-z0-9](?:[a-z0-9_-]{1,18}[a-z0-9])$/;
+export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const RESERVED_HANDLES = new Set<string>([
+  'admin',
+  'api',
+  'auth',
+  'login',
+  'signup',
+  'register',
+  'dashboard',
+  'problems',
+  'contests',
+  'classrooms',
+  'duels',
+  'assessments',
+  'interviews',
+  'settings',
+  'profile',
+  'tracks',
+  'teacher',
+  'recruiter',
+  'notifications',
+  'codearena',
+  'support',
+  'official',
+  'help',
+  'docs',
+  'status',
+  'health',
+  'u',
+]);
+
+export const handleSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(HANDLE_REGEX, 'Use 3–20 lowercase letters, numbers, _ or - (start/end alphanumeric)')
+  .refine((val) => !UUID_REGEX.test(val), {
+    message: 'Handle cannot match a UUID format',
+  })
+  .refine((val) => !RESERVED_HANDLES.has(val), {
+    message: 'This handle is reserved',
+  });
+
+export const updateHandleSchema = z.object({
+  handle: handleSchema,
+});
+
+export const handleQuerySchema = z.object({
+  handle: z.string().trim().min(1).max(40).toLowerCase(),
+});
+
 export const updateProfileSchema = z
   .object({
     name: z.string().trim().min(2).max(100).optional(),
@@ -532,6 +585,8 @@ export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type UpdateProfileFormValues = z.input<typeof updateProfileSchema>;
+export type UpdateHandleInput = z.infer<typeof updateHandleSchema>;
+export type HandleQuery = z.infer<typeof handleQuerySchema>;
 export type ProblemListQuery = z.infer<typeof problemListQuerySchema>;
 export type CreateProblemInput = z.infer<typeof createProblemSchema>;
 export type UpdateProblemInput = z.infer<typeof updateProblemSchema>;

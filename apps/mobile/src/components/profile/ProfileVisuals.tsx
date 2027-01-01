@@ -1,12 +1,19 @@
+import { ApiClientError } from '@codearena/api-client';
 import {
   Language,
   type AchievementItem,
   type DailyActivityItem,
+  type HandleAvailabilityResponse,
   type RatingHistoryEntry,
+  type UserProfile,
 } from '@codearena/shared-types';
-import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { HANDLE_REGEX, RESERVED_HANDLES } from '@codearena/validation';
+import { useEffect, useState } from 'react';
+import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { apiClient } from '../../lib/api';
 import { colors, radius, spacing } from '../../theme/tokens';
 import { Badge } from '../ui/Badge';
+import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Icon, type IconName } from '../ui/Icons';
 
@@ -417,6 +424,173 @@ export function LanguagePills({
   );
 }
 
+export function HandleClaimCard({
+  user,
+  onHandleUpdated,
+}: {
+  user: UserProfile;
+  onHandleUpdated: (updated: UserProfile, msg: string) => void;
+}) {
+  const [rawInput, setRawInput] = useState(user.handle ?? '');
+  const [checking, setChecking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [availability, setAvailability] = useState<HandleAvailabilityResponse | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRawInput(user.handle ?? '');
+  }, [user.handle]);
+
+  const normalized = rawInput.trim().toLowerCase();
+  const isCurrent = Boolean(user.handle && normalized === user.handle.toLowerCase());
+
+  const cooldownMs = 30 * 86_400_000;
+  const nextEligibleAt = user.handleUpdatedAt
+    ? new Date(new Date(user.handleUpdatedAt).getTime() + cooldownMs)
+    : null;
+  const inCooldown = Boolean(nextEligibleAt && nextEligibleAt.getTime() > Date.now());
+  const remainingDays =
+    nextEligibleAt && inCooldown
+      ? Math.ceil((nextEligibleAt.getTime() - Date.now()) / 86_400_000)
+      : 0;
+
+  useEffect(() => {
+    setErrorMsg(null);
+    if (!normalized) {
+      setAvailability(null);
+      setChecking(false);
+      return;
+    }
+    if (isCurrent) {
+      setAvailability({ handle: normalized, available: false, reason: 'SAME_AS_CURRENT' });
+      setChecking(false);
+      return;
+    }
+    if (!HANDLE_REGEX.test(normalized)) {
+      setAvailability({ handle: normalized, available: false, reason: 'INVALID_FORMAT' });
+      setChecking(false);
+      return;
+    }
+    if (RESERVED_HANDLES.has(normalized)) {
+      setAvailability({ handle: normalized, available: false, reason: 'RESERVED' });
+      setChecking(false);
+      return;
+    }
+
+    let cancelled = false;
+    setChecking(true);
+    const timer = setTimeout(() => {
+      apiClient.users
+        .checkHandle(normalized)
+        .then((res) => {
+          if (!cancelled) setAvailability(res.data);
+        })
+        .catch(() => {
+          if (!cancelled) setAvailability(null);
+        })
+        .finally(() => {
+          if (!cancelled) setChecking(false);
+        });
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isCurrent, normalized]);
+
+  async function handleSave() {
+    if (!normalized || !availability?.available || inCooldown || saving) return;
+    setErrorMsg(null);
+    setSaving(true);
+    try {
+      const res = await apiClient.users.updateHandle(normalized);
+      setAvailability({ handle: normalized, available: false, reason: 'SAME_AS_CURRENT' });
+      onHandleUpdated(res.data, `Public handle set to @${normalized}`);
+    } catch (err) {
+      if (err instanceof ApiClientError) setErrorMsg(err.message);
+      else setErrorMsg('Unable to update handle right now.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const hostPrefix =
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? `${window.location.host}/u/`
+      : '/u/';
+
+  let pillLabel: string | null = null;
+  let pillTone: 'success' | 'danger' | 'neutral' = 'neutral';
+  if (checking) {
+    pillLabel = 'Checking...';
+    pillTone = 'neutral';
+  } else if (availability) {
+    if (availability.available) {
+      pillLabel = 'Available';
+      pillTone = 'success';
+    } else if (availability.reason === 'TAKEN') {
+      pillLabel = 'Already taken';
+      pillTone = 'danger';
+    } else if (availability.reason === 'RESERVED') {
+      pillLabel = 'Reserved';
+      pillTone = 'danger';
+    } else if (availability.reason === 'SAME_AS_CURRENT') {
+      pillLabel = 'Current handle';
+      pillTone = 'neutral';
+    } else {
+      pillLabel = 'Invalid format (3–20 chars, a-z, 0-9, _ or -)';
+      pillTone = 'neutral';
+    }
+  }
+
+  const canSubmit = Boolean(normalized && availability?.available && !checking && !inCooldown);
+
+  return (
+    <View style={styles.handleBox}>
+      <View style={styles.sectionHeader}>
+        <Text style={styles.fieldLabel}>Custom Public Handle</Text>
+        {pillLabel ? <Badge label={pillLabel} tone={pillTone} size="sm" /> : null}
+      </View>
+
+      <View style={styles.handleInputWrap}>
+        <Text style={styles.handlePrefix} numberOfLines={1}>
+          {hostPrefix}
+        </Text>
+        <TextInput
+          value={rawInput}
+          onChangeText={(text) => setRawInput(text.toLowerCase().replace(/\s+/g, ''))}
+          placeholder="abhishek"
+          placeholderTextColor={colors.textMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={24}
+          editable={!inCooldown}
+          style={styles.handleInput}
+        />
+      </View>
+
+      {errorMsg ? <Text style={styles.handleError}>{errorMsg}</Text> : null}
+
+      {inCooldown && nextEligibleAt ? (
+        <Text style={styles.metaText}>
+          Handle changes have a 30-day cooldown. Next change available in {remainingDays} day
+          {remainingDays === 1 ? '' : 's'} ({nextEligibleAt.toLocaleDateString()}).
+        </Text>
+      ) : (
+        <Button
+          label={user.handle ? 'Update Handle' : 'Claim Handle'}
+          variant="secondary"
+          size="sm"
+          onPress={handleSave}
+          loading={saving}
+          disabled={!canSubmit}
+        />
+      )}
+    </View>
+  );
+}
+
 export function SubtleSignOutButton({
   label = 'Sign Out',
   onPress,
@@ -680,6 +854,44 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.md,
     ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
+  },
+  handleBox: {
+    gap: 8,
+    padding: 12,
+    borderRadius: radius.md,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  handleInputWrap: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderBright,
+    backgroundColor: colors.surfaceAlt,
+    paddingHorizontal: 10,
+    gap: 2,
+  },
+  handlePrefix: {
+    color: colors.textMuted,
+    fontSize: 12.5,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  handleInput: {
+    flex: 1,
+    minWidth: 90,
+    color: colors.text,
+    fontSize: 13.5,
+    fontWeight: '600',
+    paddingVertical: 6,
+    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}),
+  },
+  handleError: {
+    color: '#FCA5A5',
+    fontSize: 12,
   },
   signOutHover: {
     backgroundColor: 'rgba(239, 68, 68, 0.08)',

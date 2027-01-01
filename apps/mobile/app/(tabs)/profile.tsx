@@ -1,4 +1,5 @@
 import { ApiClientError } from '@codearena/api-client';
+import type { UserProfile } from '@codearena/shared-types';
 import { RoleName } from '@codearena/shared-types';
 import {
   updateProfileSchema,
@@ -154,14 +155,25 @@ export default function ProfileScreen() {
     }
   }
 
+  async function onHandleUpdated(updated: UserProfile, msg: string) {
+    setErrorMsg(null);
+    await updateUser(updated);
+    queryClient.setQueryData(['my-profile', user?.id], (prev: unknown) =>
+      prev && typeof prev === 'object' ? { ...(prev as object), data: updated } : prev,
+    );
+    void queryClient.invalidateQueries({ queryKey: ['my-portfolio', user?.id] });
+    setStatusMsg(msg);
+  }
+
   function handleCopyPortfolioLink() {
     if (!activeUser?.id) return;
+    const slug = activeUser.handle || activeUser.id;
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.navigator?.clipboard) {
-      const shareUrl = `${window.location.origin}/u/${activeUser.id}`;
+      const shareUrl = `${window.location.origin}/u/${slug}`;
       void window.navigator.clipboard.writeText(shareUrl);
       setStatusMsg(`Copied portfolio link: ${shareUrl}`);
     } else {
-      router.push(`/u/${activeUser.id}` as never);
+      router.push(`/u/${slug}` as never);
     }
   }
 
@@ -191,9 +203,12 @@ export default function ProfileScreen() {
           statusMsg={statusMsg}
           errorMsg={errorMsg}
           onSave={handleSubmit(onSave)}
+          onHandleUpdated={onHandleUpdated}
           onLogout={onLogout}
           onLogoutAll={onLogoutAll}
-          onOpenPortfolio={() => router.push(`/u/${activeUser.id}` as never)}
+          onOpenPortfolio={() =>
+            router.push(`/u/${activeUser.handle || activeUser.id}` as never)
+          }
           onCopyShareLink={handleCopyPortfolioLink}
           onOpenTeacherStudio={() => router.push('/teacher' as never)}
           onOpenClassroom={(classroomId) => router.push(`/classrooms/${classroomId}` as never)}
@@ -214,8 +229,11 @@ export default function ProfileScreen() {
           statusMsg={statusMsg}
           errorMsg={errorMsg}
           onSave={handleSubmit(onSave)}
+          onHandleUpdated={onHandleUpdated}
           onLogout={onLogout}
-          onOpenPortfolio={() => router.push(`/u/${activeUser.id}` as never)}
+          onOpenPortfolio={() =>
+            router.push(`/u/${activeUser.handle || activeUser.id}` as never)
+          }
           onCopyShareLink={handleCopyPortfolioLink}
         />
       )}

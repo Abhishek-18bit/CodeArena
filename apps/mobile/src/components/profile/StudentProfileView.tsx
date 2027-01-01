@@ -18,6 +18,7 @@ import {
   AvatarRing,
   DifficultyBreakdownCard,
   EloSparkline,
+  HandleClaimCard,
   LanguagePills,
   SubtleSignOutButton,
 } from './ProfileVisuals';
@@ -33,6 +34,7 @@ interface StudentProfileViewProps {
   statusMsg: string | null;
   errorMsg: string | null;
   onSave: () => void;
+  onHandleUpdated: (updated: UserProfile, msg: string) => void;
   onLogout: () => void;
   onOpenPortfolio: () => void;
   onCopyShareLink: () => void;
@@ -49,6 +51,7 @@ export function StudentProfileView({
   statusMsg,
   errorMsg,
   onSave,
+  onHandleUpdated,
   onLogout,
   onOpenPortfolio,
   onCopyShareLink,
@@ -157,6 +160,8 @@ export function StudentProfileView({
                 />
               )}
             />
+
+            <HandleClaimCard user={user} onHandleUpdated={onHandleUpdated} />
 
             <Controller
               control={control}
